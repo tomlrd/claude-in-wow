@@ -1,6 +1,32 @@
 // Small helpers shared by the tools.
 
-export const QUALITY = ['poor', 'common', 'uncommon', 'rare', 'epic', 'legendary', 'artifact', 'heirloom'];
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Writes a file whole or not at all: a stop midway leaves the one before (written in a
+// file beside it, then put in its place; in place when that fails, the file being in use).
+export function writeWhole(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, text);
+  for (let tries = 1; ; tries += 1) {
+    try { return fs.renameSync(temp, file); } catch (error) {
+      if (tries < 3) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); continue; }
+      fs.rmSync(temp, { force: true });
+      if (error.code !== 'EPERM' && error.code !== 'EBUSY' && error.code !== 'EACCES') throw error;
+      return fs.writeFileSync(file, text);
+    }
+  }
+}
+
+// The files under a folder, as paths from it with "/".
+export function everyFile(dir, under = '') {
+  return fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((entry) => {
+    const name = under ? `${under}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? everyFile(dir, name) : [name];
+  });
+}
+
+const QUALITY = ['poor', 'common', 'uncommon', 'rare', 'epic', 'legendary', 'artifact', 'heirloom'];
 
 export function money(copper) {
   if (typeof copper !== 'number' || Number.isNaN(copper)) return undefined;

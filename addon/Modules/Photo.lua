@@ -2,13 +2,13 @@
 -- reload or logout, but it saves a screenshot at once. So a photo covers the
 -- screen with the game state, drawn in the addon's own font, and takes a
 -- screenshot of it (in PNG for that one shot, then the player's format
--- again): the assistant app reads the data back from the picture. A question
+-- again): the wow-mcp plugin reads the data back from the picture. A question
 -- sent from the Claude window travels in a photo too.
 --
 -- The picture, white on black from the top-left corner: each character of
 -- the data in base64 is a glyph, a bar over 3 x 2 cells of 3 pixels. Row 0
 -- is a header, then the data (JSON, deflated for a compact photo, the option
--- on by default: then only a band at the top goes black). The app's reader
+-- on by default: then only a band at the top goes black). The plugin's reader
 -- (photo.mjs) describes it in full.
 
 local addonName, ns = ...
@@ -107,11 +107,19 @@ local function Json(value, out)
 end
 
 -- The game state now, as the snapshot notes it (the addons' list aside:
--- it only changes at a reload), with the last Lua errors, and the question
--- sent from the Claude window when there is one ({ id, kind, text, at, read }).
+-- it only changes at a reload), with the last Lua errors, the question
+-- sent from the Claude window when there is one ({ id, kind, text, at, read }),
+-- the places set apart for what is said outside the game (spare, Inbox.lua), the
+-- signal that asks for a photo (ask) and what was read for the plugin (reads). Also
+-- the reads taken, to put back if the photo fails.
 local function PhotoData(question)
     local char = ns.Collect({}, PARTS)
     char.bank = ns.char and ns.char.bank
+    -- a part with nothing in it now says so: the plugin lays the photo over the
+    -- snapshot, which may still have one
+    if char.group == nil then char.group = false end
+    if char.marks == nil then char.marks = false end
+    if char.quests and not char.questsNotListed then char.questsNotListed = 0 end
 
     local errors = {}
     for index, entry in ipairs(ns.db and ns.db.errors or {}) do
@@ -122,7 +130,7 @@ local function PhotoData(question)
         }
     end
 
-    local out = {}
+    local out, reads = {}, ns.TakeReads()
     Json({
         version = ns.VERSION,
         game = ns.db and ns.db.game,
@@ -133,8 +141,10 @@ local function PhotoData(question)
         warbandBank = ns.db and ns.db.warbandBank,
         question = question,
         spare = ns.SpareChannels(),
+        ask = ns.PhotoSignal(),
+        reads = reads,
     }, out)
-    return concat(out)
+    return concat(out), reads
 end
 
 ----------------------------------------------------------------------
@@ -245,15 +255,13 @@ end
 
 local events = CreateFrame("Frame")
 
-local function Say(text)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. text)
-end
+local Say = ns.Say
 
 -- The photo done or failed: said in the chat, and told to whoever asked for
--- it (done(ok)).
+-- it (done(ok)). Failed, what it read for the plugin waits for the next one.
 local function Finish(message, ok)
     if not state then return end
-    local done = state.done
+    local done, reads = state.done, state.reads
     frame:Hide()
     frame:SetScript("OnUpdate", nil)
     events:UnregisterAllEvents()
@@ -261,6 +269,13 @@ local function Finish(message, ok)
     state = nil
     Say(message)
     if done then done(ok) end
+    if not ok then
+        if reads then ns.PutBackReads(reads) end
+        return
+    end
+    -- what was read for the plugin while this one was under way: in the next, a second later
+    -- (once out of combat)
+    if ns.ReadsWaiting() then C_Timer.After(1.1, function() if not state then ns.PhotoAsked(L.READ_SENT) end end) end
 end
 
 -- Shows a page and takes its screenshot once it has been drawn. The game says
@@ -301,15 +316,18 @@ events:SetScript("OnEvent", function(_, event)
         C_Timer.After(1.1, function() if state == s then Shoot() end end)
     elseif s.question then
         Finish(L.QUESTION_SENT, true)
+    elseif s.note then
+        Finish(s.note, true)
     else
         Finish(#s.pages > 1 and format(L.PHOTO_TAKEN_PAGES, #s.pages) or L.PHOTO_TAKEN, true)
     end
 end)
 
 -- Takes a photo, with a question from the Claude window in it when given;
--- done(ok) is called once it is taken or has failed. False when it cannot
--- be taken now (in combat, another one under way, the font missing).
-function ns.TakePhoto(question, done)
+-- done(ok) is called once it is taken or has failed; note: what the chat says
+-- once taken. False when it cannot be taken now (in combat, another one under
+-- way, the font missing).
+function ns.TakePhoto(question, done, note)
     if state then return false end
     if InCombatLockdown() then
         Say(L.PHOTO_COMBAT)
@@ -324,7 +342,8 @@ function ns.TakePhoto(question, done)
     end
 
     -- compact: the JSON deflated, about a third of its size
-    local data, encoding = PhotoData(question), "json"
+    local data, reads = PhotoData(question)
+    local encoding = "json"
     local compact = ns.db.options.compactPhoto and LibStub and LibStub("LibDeflate", true)
     if compact then
         data, encoding = compact:CompressDeflate(data, { level = 5 }), "deflate"
@@ -333,7 +352,7 @@ function ns.TakePhoto(question, done)
     GameTooltip:Hide()
     state = {
         size = size, id = time(), page = 1, pages = Pages(data, size), encoding = encoding, compact = compact and true,
-        shotFormat = GetCVar("screenshotFormat"), question = question, done = done,
+        shotFormat = GetCVar("screenshotFormat"), question = question, done = done, note = note, reads = reads,
     }
     SetCVar("screenshotFormat", "png")
     events:RegisterEvent("SCREENSHOT_SUCCEEDED")

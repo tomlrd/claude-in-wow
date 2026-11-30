@@ -25,8 +25,7 @@
 
 local addonName, ns = ...
 
-local ipairs, pairs, sort = ipairs, pairs, table.sort
-local L = ns.L
+local ipairs, sort = ipairs, table.sort
 
 ----------------------------------------------------------------------
 -- Categories and modules

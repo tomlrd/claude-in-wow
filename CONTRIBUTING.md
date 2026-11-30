@@ -18,7 +18,7 @@ To try it in your game: `npm run play`. Everything on developing and releasing: 
 | `Data` | What is read from the game: character, quests, items, addons, and any function that only reads |
 | `Window` | The Claude window: look (`Theme.lua`), Markdown, the conversation, the settings' page |
 | `Modules` | One file per feature: this is where most changes go |
-| `Inbox`, `Media`, `Libs` | Sound files for incoming answers, textures and fonts, embedded libraries |
+| `Inbox`, `Media`, `Libs` | Sound files for incoming answers (made by `tools/inbox.mjs`), textures and fonts, embedded libraries |
 
 ## Adding a module
 
@@ -32,7 +32,7 @@ To add something a question can be answered with, use `ns.Topic` (`Modules\Chat.
 
 ## Claude's side
 
-What Claude is told of a module (how to write what it draws, when to propose it) is a small text file of `plugin/modules`, named after the module's key. A player can change one or add some without touching the plugin: a `modules` folder in the folder the silent mode works in, where a file of the same name replaces the plugin's. Short is better, it is read again at each answer.
+What Claude is told of a module (how to write what it draws, when to propose it) is a small text file of `plugin/modules`, `NN-name.md` (`NN` sets the order), whose `key:` line names the addon module it depends on (else its name does); a file whose key is no addon module's is always on. A player can change one or add some without touching the plugin: a `modules` folder in the folder the silent mode works in, where a file of the same name replaces the plugin's. Short is better, it is read again at each answer.
 
 ## The versions of the game
 
@@ -42,7 +42,7 @@ What Claude is told of a module (how to write what it draws, when to propose it)
 
 - What is new (`CHANGES`, `CHANGELOG.md`, the releases) only says what changed for the player: what is added, better or put right. Never how it is made: no code, files, tests, tools nor versions nobody had.
 - Code and comments in English, texts shown to the player in `Locales` only.
-- No polling: use events and hooks. The only timer is the one that waits for an answer, while one is due.
+- No polling: use events and hooks. The addon's only timer listens to the answers' signals, while an answer is due or while a session the player sees answers; the plugin watches folders (`fs.watch`), and looks again now and then only while it waits for something.
 - Nothing plays in the player's place: a click is one action, and nothing that loses something (selling, destroying, mail, trade, auctions) has a button.
 - The addon needs no other addon, and is made for none in particular.
 - The settings stay in the Claude window: no entry in the game's AddOns options.

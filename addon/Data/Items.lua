@@ -29,6 +29,7 @@ for _, name in ipairs({ "Backpack", "Bag_1", "Bag_2", "Bag_3", "Bag_4", "Reagent
     if BagIndex[name] then BAGS[#BAGS + 1] = BagIndex[name] end
 end
 ns.BAGS = BAGS
+local KEYRING = BagIndex.Keyring -- its items are listed, its slots hold keys only: not counted
 
 local BANK, WARBAND = Game.bank, Game.accountBank
 
@@ -115,8 +116,10 @@ local function Scan(bags)
 
     for _, bag in ipairs(bags) do
         local slots = C_Container.GetContainerNumSlots(bag) or 0
-        total = total + slots
-        free = free + (C_Container.GetContainerNumFreeSlots(bag) or 0)
+        if bag ~= KEYRING then
+            total = total + slots
+            free = free + (C_Container.GetContainerNumFreeSlots(bag) or 0)
+        end
 
         for slot = 1, slots do
             local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -151,6 +154,15 @@ end
 ns.AddCollector("bags", function(char)
     char.bags = Scan(BAGS)
 end)
+
+-- The free slots of the bags, as the snapshot counts them (StatusBars.lua).
+function ns.FreeBagSlots()
+    local free = 0
+    for _, bag in ipairs(BAGS) do
+        if bag ~= KEYRING then free = free + (ns.Try(C_Container.GetContainerNumFreeSlots, bag) or 0) end
+    end
+    return free
+end
 
 ns.AddCollector("equipment", function(char)
     local equipment = {}

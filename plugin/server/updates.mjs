@@ -11,14 +11,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { claudeCommand } from './claude.mjs';
+import { claudeCommand, claudeEnv } from './claude.mjs';
 import { findGames, hasAddon, loadData } from './game.mjs';
 import { dataDir } from './home.mjs';
-import { NEWS, putNews } from './slots.mjs';
+import { putNews } from './slots.mjs';
+import { everyFile } from './util.mjs';
+import { ROOT, manifest, pluginVersion } from './version.mjs';
 
-const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ADDON = 'claude-in-wow';
 const DAY_S = 86400;
 const MAX_ZIP = 40e6;
@@ -27,7 +27,7 @@ const CURSEFORGE = 'https://www.curseforge.com/wow/addons/';
 
 const now = () => Math.floor(Date.now() / 1000);
 const numbers = (version) => String(version || '').split('.').map(Number);
-export const isVersion = (version) => typeof version === 'string' && /^\d+(\.\d+){1,3}$/.test(version);
+const isVersion = (version) => typeof version === 'string' && /^\d+(\.\d+){1,3}$/.test(version);
 export function newer(a, b) {
   const [x, y] = [numbers(a), numbers(b)];
   for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
@@ -37,8 +37,7 @@ export function newer(a, b) {
 // Where the releases are: { api, files } (files: what every download's address starts with).
 function source() {
   if (/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.CIW_RELEASES || '')) return { api: `${process.env.CIW_RELEASES}/latest`, files: `${process.env.CIW_RELEASES}/` };
-  let repository = '';
-  try { repository = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).repository || ''; } catch { repository = ''; }
+  const repository = String(manifest().repository || '');
   const [, owner, name] = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(repository) || [];
   return owner ? { api: `https://api.github.com/repos/${owner}/${name}/releases/latest`, files: `https://github.com/${owner}/${name}/releases/download/` } : null;
 }
@@ -62,7 +61,7 @@ async function get(url) {
 }
 
 // The newest release: { addon: { version, url, sha256 }, plugin: { version, needsAddon },
-// notes, curseforge }, kept a day; null when there is none.
+// notes, curseforge, github (its page) }, kept a day; null when there is none.
 export async function latest(force = false) {
   const from = source(), state = readState();
   if (!from) return null;
@@ -84,6 +83,7 @@ export async function latest(force = false) {
     plugin: isVersion(told.plugin?.version) ? { version: told.plugin.version, needsAddon: isVersion(told.plugin.needsAddon) ? told.plugin.needsAddon : null } : null,
     notes: notesOf(told.notes),
     curseforge: String(told.curseforge || '').startsWith(CURSEFORGE) ? told.curseforge : null,
+    github: String(release.html_url || '').startsWith(from.files.replace(/download\/$/, '')) ? release.html_url : null,
   };
   writeState({ checkedAt: now(), latest: found });
   return found;
@@ -102,10 +102,6 @@ const field = (dir, name) => {
   try { return new RegExp(`^## ${name}: *(.+?)\\s*$`, 'm').exec(fs.readFileSync(path.join(dir, `${ADDON}.toc`), 'utf8'))?.[1] || null; } catch { return null; }
 };
 export const addonVersion = (wowDir) => field(addonDir(wowDir), 'Version');
-
-export function pluginVersion() {
-  try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version; } catch { return null; }
-}
 
 // A copy somebody works on: a link, a repository, or one no package made.
 function isDevelopment(dir) {
@@ -179,11 +175,6 @@ async function stage(addon, wowDir) {
   writeState({ waiting: [...waiting, { wowDir, version: addon.version, file, sha256: addon.sha256 }] });
 }
 
-const everyFile = (dir, under = '') => fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((entry) => {
-  const name = under ? `${under}/${entry.name}` : entry.name;
-  return entry.isDirectory() ? everyFile(dir, name) : [name];
-});
-
 // Puts files in the addon's folder, and takes away those it no longer has (what comes in
 // its Inbox stays). What was there is kept first, and put back when it fails.
 function replace(wowDir, files) {
@@ -240,10 +231,9 @@ export function undoUpdate() {
 // ------------------------------------------------------------- the plugin
 
 function claude(args) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(key)));
   const [program, ...first] = process.env.CIW_CLAUDE_TOOL ? [process.execPath, process.env.CIW_CLAUDE_TOOL] : claudeCommand();
   return new Promise((resolve) => {
-    const child = spawn(program, [...first, ...args], { env, windowsHide: true, stdio: 'ignore', timeout: 180e3 });
+    const child = spawn(program, [...first, ...args], { env: claudeEnv(), windowsHide: true, stdio: 'ignore', timeout: 180e3 });
     child.on('error', () => resolve(false));
     child.on('close', (status) => resolve(status === 0));
   });
@@ -274,11 +264,14 @@ function openPage(url) {
 }
 
 // What the addon is told, as a text: "name=value" lines.
-export function newsText(release, wowDir, states = {}) {
+function newsText(release, wowDir, states = {}) {
   const lines = ['[claude-in-wow update]', `pluginNow=${pluginVersion() || ''}`];
   const waits = waitingUpdates().find((one) => one.wowDir === wowDir);
   if (release?.addon) lines.push(`addon=${release.addon.version}`);
   if (release?.plugin) lines.push(`plugin=${release.plugin.version}`);
+  // their pages, for the player to get them by hand
+  if (release?.curseforge) lines.push(`curseforge=${release.curseforge}`);
+  if (release?.github) lines.push(`github=${release.github}`);
   if (waits) lines.push(`waits=${waits.version}`);
   for (const [name, value] of Object.entries(states)) if (value) lines.push(`${name}=${value}`);
   for (const [code, list] of Object.entries(release?.notes || {})) for (const line of list) lines.push(`notes.${code}=${line}`);
@@ -286,7 +279,7 @@ export function newsText(release, wowDir, states = {}) {
 }
 
 // What is out, for the game's next login or reload.
-export function tellGames(release) {
+function tellGames(release) {
   for (const wowDir of findGames().filter(hasAddon)) {
     try { putNews(wowDir, release ? newsText(release, wowDir) : null); } catch { /* told another time */ }
   }
@@ -311,7 +304,7 @@ export async function update(release, wowDir, from, clicked) {
     } else if (isDevelopment(addonDir(wowDir))) {
       states.addonState = 'dev';
     } else {
-      try { await stage(release.addon, wowDir); states.addonState = 'ready'; } catch (error) { states.addonState = 'failed'; states.error = error.message.slice(0, 60); }
+      try { await stage(release.addon, wowDir); states.addonState = 'ready'; } catch { states.addonState = 'failed'; }
     }
   }
   if (release.plugin && newer(release.plugin.version, pluginVersion())) {
@@ -326,7 +319,7 @@ export async function update(release, wowDir, from, clicked) {
 export async function answerUpdate(question, wowDir) {
   const asked = question.update || {};
   let release = null;
-  try { release = await latest(true); } catch (error) { return newsText(readState().latest, wowDir, { error: error.message.slice(0, 60), checked: 'failed' }); }
+  try { release = await latest(true); } catch { return newsText(readState().latest, wowDir, { checked: 'failed' }); }
   if (!release) return newsText(null, wowDir, { checked: 'none' });
   const states = asked.check ? {} : await update(release, wowDir, asked.from === 'github' ? 'github' : 'curseforge', true);
   tellGames(release);
@@ -348,5 +341,3 @@ export async function daily(log) {
     try { putNews(wowDir, newsText(release, wowDir)); } catch { /* told another time */ }
   }
 }
-
-export { NEWS };

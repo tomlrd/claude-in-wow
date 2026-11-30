@@ -23,12 +23,21 @@
 -- to while that setting is on. A photo tells them as soon as the player picks a session, at
 -- login when there are too few, and again when they run short: without it, what is said
 -- there could not come here.
+-- And while answers come by themselves, one more signal is set apart (ns.db.photoAsk), with
+-- no slot: heard, the plugin wants the game as it is now, and a photo is taken (once out of
+-- combat). Each photo tells it, and the saved data; at login, a photo tells it when there is
+-- none yet. It is listened to only while the others are (a question waits, or a session the
+-- player sees answers): never more often than before.
+-- In one of the places set apart, the plugin may also ask the game to read something for
+-- Claude (its read_game tool): read at once, as a question clicked would be (Topics.lua,
+-- Reads.lua: functions that only read, with the player's leave, module "ask"), and sent back
+-- in a photo.
 
 local addonName, ns = ...
 
 local C_AddOns, C_Timer, format, ipairs, min, pcall, time, tostring, tremove, type = C_AddOns, C_Timer, string.format, ipairs, math.min, pcall, time, tostring, table.remove, type
 
-local SIGNALS = 250     -- as the plugin's tools\inbox.mjs makes them
+local SIGNALS = 250     -- as plugin\server\deliver.mjs says (the repository's tools\inbox.mjs makes them)
 local MAX_SLOTS = 200
 local FEW = 3           -- so few left: said
 local LOOK = 1          -- seconds
@@ -50,6 +59,16 @@ end
 local function Play(name)
     local ok, plays, handle = pcall(PlaySoundFile, "Interface\\AddOns\\" .. addonName .. "\\Inbox\\" .. name .. ".wav", "Master")
     return ok and plays and handle or nil
+end
+
+-- Plays a sound file, and calls heard() a moment later if it is still playing: a
+-- filled one, not an empty one.
+local function Hear(name, heard)
+    local handle = Play(name)
+    if not handle then return end
+    C_Timer.After(HEARD, function()
+        if C_Sound.IsPlaying(handle) then heard() end
+    end)
 end
 
 -- How many slots the game has found.
@@ -110,11 +129,17 @@ function ns.AnswersArrive()
     return Play("empty") ~= nil and FreeSlot() ~= nil
 end
 
+-- The next signal, in turn.
+local function NextSignal()
+    local signal = ns.db.nextSignal or 1
+    ns.db.nextSignal = signal % SIGNALS + 1
+    return signal
+end
+
 -- Gives a question about to be sent its signal and its slot.
 function ns.TakeChannel(question)
     if not ns.db.options.arrive or not Play("empty") then return end
-    question.signal = ns.db.nextSignal or 1
-    ns.db.nextSignal = question.signal % SIGNALS + 1
+    question.signal = NextSignal()
     question.slot = FreeSlot()
 end
 
@@ -134,7 +159,7 @@ function ns.SpareChannels()
     if not FromSession() or not Play("empty") then return nil end
     ns.db.spare = ns.db.spare or { list = {} }
     local list = ns.db.spare.list
-    while #list < SPARES do
+    while #list < SPARES and FreeSlot() do -- no signal taken for a place there is no slot for
         local spare = { from = time() }
         ns.TakeChannel(spare)
         if not spare.slot then break end
@@ -145,10 +170,12 @@ function ns.SpareChannels()
     return ns.db.spare
 end
 
--- The places set apart, made and told to the plugin in a photo (out of combat).
-function ns.TellSpare()
-    local spare = ns.SpareChannels()
-    if spare and #spare.list > 0 and not InCombatLockdown() then ns.TakePhoto(nil) end
+-- The signal that asks for a photo: { signal, from }, for the photo; nil while answers do
+-- not come by themselves.
+function ns.PhotoSignal()
+    if not ns.On("arrive") or not Play("empty") then return nil end
+    ns.db.photoAsk = ns.db.photoAsk or { signal = NextSignal(), from = time() }
+    return ns.db.photoAsk
 end
 
 -- The text in an addon the plugin writes, read once.
@@ -176,10 +203,8 @@ end
 -- Listens to the signal of a question that waits: heard, its answer is there.
 local function Listen(question)
     local signal = question.signal
-    local handle = Play(format("%03d", signal))
-    if not handle then return end
-    C_Timer.After(HEARD, function()
-        if question.answered or question.ready or question.signal ~= signal or not C_Sound.IsPlaying(handle) then return end
+    Hear(format("%03d", signal), function()
+        if question.answered or question.ready or question.signal ~= signal then return end
         if time() - question.sentAt < EARLY then
             question.signal, question.slot = nil, nil -- to paste
             ns.RenderClaude()
@@ -191,10 +216,7 @@ end
 
 -- Listens to a signal set apart: heard, what was said outside the game is in its slot.
 local function ListenSpare(spare)
-    local handle = Play(format("%03d", spare.signal))
-    if not handle then return end
-    C_Timer.After(HEARD, function()
-        if not C_Sound.IsPlaying(handle) then return end
+    Hear(format("%03d", spare.signal), function()
         for index, other in ipairs(ns.db.spare and ns.db.spare.list or {}) do
             if other == spare then
                 tremove(ns.db.spare.list, index)
@@ -207,12 +229,101 @@ local function ListenSpare(spare)
     end)
 end
 
+-- A photo the plugin asked for, taken now or once out of combat.
+local combat = CreateFrame("Frame")
+combat:SetScript("OnEvent", function(self)
+    self:UnregisterAllEvents()
+    local note = self.note
+    self.note = nil
+    ns.TakePhoto(nil, nil, note)
+end)
+
+local function PhotoAsked(note)
+    if InCombatLockdown() then
+        combat.note = note or combat.note -- what it is for, said once taken
+        combat:RegisterEvent("PLAYER_REGEN_ENABLED")
+    else
+        ns.TakePhoto(nil, nil, note) -- one already under way does as well
+    end
+end
+ns.PhotoAsked = PhotoAsked
+
+-- The places set apart, made and told to the plugin in a photo (once out of combat).
+function ns.TellSpare()
+    local spare, ask = ns.SpareChannels(), ns.PhotoSignal()
+    if spare and #spare.list > 0 or ask then PhotoAsked() end
+end
+
+-- What was read for the plugin, waiting for a photo to carry it: { { id, read } or
+-- { id, refused } }.
+local readsWaiting = {}
+
+-- For the next photo (Photo.lua): what was read, then none.
+function ns.TakeReads()
+    if #readsWaiting == 0 then return nil end
+    local list = readsWaiting
+    readsWaiting = {}
+    return list
+end
+
+function ns.ReadsWaiting()
+    return #readsWaiting > 0
+end
+
+-- A photo that failed (Photo.lua): what it carried waits for the next, first.
+function ns.PutBackReads(list)
+    for index = #list, 1, -1 do table.insert(readsWaiting, 1, list[index]) end
+end
+
+-- A reading the plugin asks for: "[claude-in-wow lis ID]", then "topics" and their names,
+-- and one expression a line. True for a text of that kind.
+local READ_MARK = "^%s*%[claude%-in%-wow lis (%d+)%]"
+function ns.ReadAsked(text)
+    local id = string.match(text, READ_MARK)
+    if not id then return false end
+    local reads = { id = tonumber(id) }
+    if not ns.On("ask") then
+        reads.refused = true
+        readsWaiting[#readsWaiting + 1] = reads
+        PhotoAsked(ns.L.READ_SENT)
+        return true
+    end
+    local wanted = { topics = {}, reads = {} }
+    for line in string.gmatch(text, "[^\n]+") do
+        local names = string.match(line, "^%s*topics%s+([%l%s]+)$")
+        if names then
+            for name in string.gmatch(names, "%l+") do wanted.topics[#wanted.topics + 1] = name end
+        elseif not string.match(line, READ_MARK) and string.match(line, "%S") then
+            wanted.reads[#wanted.reads + 1] = strtrim(line)
+        end
+    end
+    local topics, expressions = ns.WhatToRead("", wanted)
+    ns.Gather(topics, function(read)
+        if #expressions > 0 then read.reads = ns.ReadAll(expressions) end
+        reads.read = read
+        readsWaiting[#readsWaiting + 1] = reads
+        PhotoAsked(ns.L.READ_SENT)
+    end)
+    return true
+end
+
+-- Listens to the signal that asks for a photo: heard, the next one is set apart, told in it.
+local function ListenPhoto(photo)
+    Hear(format("%03d", photo.signal), function()
+        if ns.db.photoAsk ~= photo then return end
+        ns.db.photoAsk = nil
+        if time() - photo.from < EARLY then -- left by an earlier one: another, told in the next photo
+            ns.db.photoAsk = { signal = NextSignal(), from = time() }
+            return
+        end
+        PhotoAsked(ns.L.PHOTO_ASKED)
+    end)
+end
+
 -- Listens to the sound that says a question was received.
 local function ListenReceived(question)
-    local handle = Play(format("a%03d", question.signal))
-    if not handle then return end
-    C_Timer.After(HEARD, function()
-        if question.received or not C_Sound.IsPlaying(handle) then return end
+    Hear(format("a%03d", question.signal), function()
+        if question.received then return end
         question.received = time() - question.sentAt < EARLY and "unknown" or true -- an earlier question's: nothing sure
         ns.RenderClaude()
     end)
@@ -233,10 +344,8 @@ local replies = {}
 
 local function ListenReply(reply)
     local question = reply.question
-    local handle = Play(format("%03d", question.signal))
-    if not handle then return end
-    C_Timer.After(HEARD, function()
-        if reply.over or not C_Sound.IsPlaying(handle) then return end
+    Hear(format("%03d", question.signal), function()
+        if reply.over then return end
         reply.over = true
         reply.done(SlotText(question.slot))
     end)
@@ -283,6 +392,8 @@ local function Look()
         ListenSpare(spares[index])
     end
     waiting = LookAtReplies() or waiting
+    local photo = waiting and ns.On("arrive") and ns.db.photoAsk -- while listening anyway
+    if photo then ListenPhoto(photo) end
     if not waiting and ticker then
         ticker:Cancel()
         ticker = nil
@@ -299,10 +410,12 @@ function ns.WatchReply(question, done)
     ns.WatchAnswers()
 end
 
--- After a /reload: the questions that wait still do, and the slots can be read again; and
--- with a session, places set apart for it when too few are left (once the world shows).
+-- After a /reload: the questions that wait still do, and the slots can be read again; and,
+-- told in a photo once the world shows, the signal that asks for one when there is none,
+-- and with a session, places set apart for it when too few are left.
 function ns.ResumeAnswers()
-    if FromSession() and #(ns.db.spare and ns.db.spare.list or {}) <= SHORT then C_Timer.After(5, ns.TellSpare) end
+    local short = FromSession() and #(ns.db.spare and ns.db.spare.list or {}) <= SHORT
+    if short or ns.On("arrive") and not ns.db.photoAsk and Play("empty") then C_Timer.After(5, ns.TellSpare) end
     local watch = FromSession() and ns.db.spare ~= nil
     for _, question in ipairs(ns.WaitingQuestions()) do
         if question.ready and time() - question.at < KEPT then Ready(question) end

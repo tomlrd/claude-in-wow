@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { claudeCommand } from './claude.mjs';
+import { claudeCommand, claudeEnv } from './claude.mjs';
 import { findGames, hasAddon } from './game.mjs';
 import { homeDir as home } from './home.mjs';
 import { hasKey, keyCommand } from './key.mjs';
@@ -36,7 +36,7 @@ const { start } = await import(pathToFileURL(path.join(found, 'server', 'silent-
 start(dir);
 `;
 
-export function autostartOn() {
+function autostartOn() {
   return fs.existsSync(script());
 }
 
@@ -60,9 +60,8 @@ export function setAutostart(on, dir) {
 
 // Claude Code's answer to a command, in the player's own environment.
 function claude(args) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(key)));
   const [program, ...first] = claudeCommand();
-  const result = spawnSync(program, [...first, ...args], { encoding: 'utf8', timeout: 20000, windowsHide: true, env });
+  const result = spawnSync(program, [...first, ...args], { encoding: 'utf8', timeout: 20000, windowsHide: true, env: claudeEnv() });
   return result.error ? null : String(result.stdout || '');
 }
 

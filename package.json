@@ -4,7 +4,7 @@
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
-    "node": ">=18"
+    "node": ">=18.17 <19 || >=20.1"
   },
   "scripts": {
     "test": "node tests/run.mjs",
@@ -12,5 +12,5 @@
     "package": "node tools/package.mjs",
     "new-version": "node tools/version.mjs"
   },
-  "needsAddon": "1.0.0"
+  "needsAddon": "1.0.2"
 }

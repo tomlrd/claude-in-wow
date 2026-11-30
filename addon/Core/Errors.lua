@@ -11,6 +11,7 @@ local MAX_ERRORS = 30
 local MAX_TEXT = 1500
 
 local pending = {} -- errors before the saved data is loaded
+local seenAt = setmetatable({}, { __mode = "k" }) -- entry -> when it was last counted (GetTime), this session
 
 local function Record(message, stack, kind)
     message = sub(tostring(message), 1, MAX_TEXT)
@@ -19,23 +20,24 @@ local function Record(message, stack, kind)
 
     for _, entry in ipairs(list) do
         if entry.message == message then
-            if entry.seenAt ~= now then -- the same error reported twice in one moment counts once
+            if seenAt[entry] ~= now then -- the same error reported twice in one moment counts once
                 entry.count = (entry.count or 1) + 1
-                entry.time, entry.seenAt = time(), now
+                entry.time, seenAt[entry] = time(), now
             end
             return
         end
     end
 
-    tinsert(list, 1, {
+    local entry = {
         message = message,
         stack = stack and sub(stack, 1, MAX_TEXT) or nil,
         time = time(),
-        seenAt = now,
         count = 1,
         kind = kind or "error",
         character = ns.key,
-    })
+    }
+    seenAt[entry] = now
+    tinsert(list, 1, entry)
 
     while #list > MAX_ERRORS do
         tremove(list)
@@ -64,6 +66,7 @@ end
 
 -- Errors seen before the saved data was there, newest first.
 function ns.MergePendingErrors()
+    for _, entry in ipairs(ns.db.errors) do entry.seenAt = nil end -- kept by older versions
     for index = #pending, 1, -1 do
         local entry = pending[index]
         entry.character = ns.key

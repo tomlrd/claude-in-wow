@@ -22,7 +22,7 @@ function knownItems(db) {
 export const PRICE_TOOLS = [
   {
     name: 'prices',
-    description: 'Auction house prices from the TradeSkillMaster desktop app\'s data (refreshed when that app runs): region market value, average sale price and how many sell per day (all Forever EU), and for gear the lowest buyout on the Horde auction house. Items by ID, or by name when the player owns one (bags, bank, equipment); for other names, find the ID first (Wowhead).',
+    description: 'Auction house prices from the TradeSkillMaster desktop app\'s data (refreshed when that app runs): region market value, average sale price and how many sell per day (the whole region of the player\'s game), and for gear the lowest buyout on the auction house TradeSkillMaster follows (its realm and faction given). Items by ID, or by name when the player owns one (bags, bank, equipment); for other names, find the ID first (Wowhead).',
     inputSchema: {
       type: 'object',
       properties: {

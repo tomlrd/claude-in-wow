@@ -6,8 +6,9 @@
 // A question received is acknowledged the same way, with a sound the player does not
 // hear, in another of these files (claude-in-wow\Inbox\aNNN.wav): the game knows that
 // someone answers.
-// Only these files, made beforehand (tools/inbox.mjs, slots.mjs), are ever
-// written, and emptied again once the answer has arrived or is too old.
+// Only these files are ever written, never made here: the sound files come with the addon
+// (tools/inbox.mjs), the slot addons are made by slots.mjs as the player picks; they are
+// emptied again once the answer has arrived or is too old.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,11 +19,11 @@ const STALE_MS = 10 * 60e3;
 
 const number = (value, max) => (Number.isInteger(value) && value >= 1 && value <= max ? value : null);
 
-export function signalFile(wowDir, signal) {
+function signalFile(wowDir, signal) {
   return path.join(wowDir, 'Interface', 'AddOns', 'claude-in-wow', 'Inbox', `${String(signal).padStart(3, '0')}.wav`);
 }
 
-export function ackFile(wowDir, signal) {
+function ackFile(wowDir, signal) {
   return path.join(wowDir, 'Interface', 'AddOns', 'claude-in-wow', 'Inbox', `a${String(signal).padStart(3, '0')}.wav`);
 }
 
@@ -132,7 +133,7 @@ function wav(samples) {
 }
 
 // Two soft notes, the second higher (E5, then A5).
-export function chime() {
+function chime() {
   const notes = [{ at: 0, hz: 659.26 }, { at: 0.13, hz: 880 }];
   const samples = Array.from({ length: Math.round(RATE * 0.8) }, (_, i) => {
     const t = i / RATE;
@@ -149,6 +150,6 @@ export function chime() {
 }
 
 // As long, but not heard by the player.
-export function silence() {
+function silence() {
   return wav(new Array(Math.round(RATE * 0.8)).fill(0));
 }

@@ -47,7 +47,7 @@ APPLY_MARKS = "Afficher sur mes sacs (%d objets)",   -- frFR.lua
 
 ## Checking
 
-In the plugin's `tests` folder (Lua 5.1 or later):
+In the repository's `tests` folder (Lua 5.2, as `npm test` uses):
 
 ```
 lua locales_test.lua <folder of the addon>

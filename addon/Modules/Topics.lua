@@ -8,23 +8,15 @@
 
 local addonName, ns = ...
 
-local find, format, floor, gsub, ipairs, lower, max, pairs, pcall, select, sort, tostring, type =
-    string.find, string.format, math.floor, string.gsub, ipairs, string.lower, math.max, pairs, pcall, select, table.sort, tostring, type
+local find, format, floor, gsub, ipairs, lower, max, pairs, pcall, select, sort, tostring, tremove =
+    string.find, string.format, math.floor, string.gsub, ipairs, string.lower, math.max, pairs, pcall, select, table.sort, tostring, table.remove
 
 local WAIT = 3         -- seconds for the server
 local MAX_TOPICS = 6   -- in one photo
 local MAX_READS = 20   -- expressions (Reads.lua)
 local MAX_OFFLINE = 60 -- guild members
 
--- What a function of the game gives, nothing when it fails or is not in this
--- version of the game.
-local function Results(ok, ...)
-    if ok then return ... end
-end
-
-local function Try(fn, ...)
-    if type(fn) == "function" then return Results(pcall(fn, ...)) end
-end
+local Try = ns.Try
 
 local function Text(text)
     return text ~= "" and text or nil
@@ -369,6 +361,25 @@ function ns.WhatToRead(question, wanted)
     return topics, reads
 end
 
+-- The frame of a topic that asks the server, made once: it hears the answer for
+-- all who wait for it (frame.waiting: what each does then).
+local asking = {}
+
+local function Asking(name)
+    local frame = asking[name]
+    if frame then return frame end
+    frame = CreateFrame("Frame")
+    frame.waiting = {}
+    frame:SetScript("OnEvent", function(self, _, ...)
+        self:UnregisterAllEvents()
+        local waiting = self.waiting
+        self.waiting = {}
+        for _, came in ipairs(waiting) do came(...) end
+    end)
+    asking[name] = frame
+    return frame
+end
+
 -- Reads topics, by name: done({ name = what it says or { error } }) once all are.
 function ns.Gather(names, done)
     local data, left, started, asked = {}, 0, false, 0
@@ -391,18 +402,26 @@ function ns.Gather(names, done)
             if topic.ask then
                 left = left + 1
                 data[name] = {} -- taken
-                local frame = CreateFrame("Frame")
+                local frame, over = Asking(name), false
                 local function Came(...)
-                    if not frame then return end
-                    frame:UnregisterAllEvents()
-                    frame = nil
+                    if over then return end
+                    over = true
                     Read(name, ...)
                     left = left - 1
                     Close()
                 end
-                frame:SetScript("OnEvent", function(_, _, ...) Came(...) end)
+                frame.waiting[#frame.waiting + 1] = Came
                 pcall(frame.RegisterEvent, frame, topic.event)
-                C_Timer.After(WAIT, function() Came() end)
+                C_Timer.After(WAIT, function() -- no answer: read as it is
+                    for index, other in ipairs(frame.waiting) do
+                        if other == Came then
+                            tremove(frame.waiting, index)
+                            break
+                        end
+                    end
+                    if #frame.waiting == 0 then frame:UnregisterAllEvents() end
+                    Came()
+                end)
                 pcall(topic.ask)
             else
                 Read(name)

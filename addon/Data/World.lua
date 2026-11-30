@@ -17,9 +17,7 @@ local REGIONS = { "US", "KR", "EU", "TW", "CN" }
 local SETTLED = 10 -- seconds in a zone before its flag is sure
 
 local function Ask(fn, ...)
-    if not fn then return nil end
-    local ok, value = pcall(fn, ...)
-    if ok then return Clean(value) end
+    return Clean((ns.Try(fn, ...)))
 end
 
 local enteredAt = 0

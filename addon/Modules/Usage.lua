@@ -8,8 +8,8 @@
 
 local addonName, ns = ...
 
-local date, floor, format, gsub, ipairs, max, min, pairs, sort, time, tostring, tremove =
-    date, math.floor, string.format, string.gsub, ipairs, math.max, math.min, pairs, table.sort, time, tostring, table.remove
+local date, floor, format, ipairs, max, min, pairs, sort, time, tostring, tremove =
+    date, math.floor, string.format, ipairs, math.max, math.min, pairs, table.sort, time, tostring, table.remove
 local L, T = ns.L, ns.Theme
 
 local MAX_LIST = 500    -- answers kept one by one
@@ -44,11 +44,7 @@ local function Trim(usage)
     while #usage.list > MAX_LIST do tremove(usage.list, 1) end
 end
 
--- A text cut at a length, never in the middle of a letter.
-local function Cut(text, length)
-    if #text <= length then return text end
-    return (gsub(text:sub(1, length), "[\128-\255]*$", "")) .. "\226\128\166"
-end
+local Cut = ns.Cut
 
 -- The answers of the conversations still there, when nothing was noted yet.
 local function FromConversations(usage)

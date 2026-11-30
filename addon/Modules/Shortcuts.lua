@@ -8,8 +8,8 @@
 
 local addonName, ns = ...
 
-local ceil, floor, gsub, ipairs, max, select, strtrim, tonumber, tremove =
-    math.ceil, math.floor, string.gsub, ipairs, math.max, select, strtrim, tonumber, table.remove
+local ceil, floor, ipairs, max, select, tonumber, tremove =
+    math.ceil, math.floor, ipairs, math.max, select, tonumber, table.remove
 local L, T = ns.L, ns.Theme
 
 local MOST = 12
@@ -29,11 +29,7 @@ local function Kind(item)
     return KINDS[item.kind] or KINDS.question
 end
 
--- A text cut at a length, never in the middle of a letter.
-local function Cut(text, length)
-    if #text <= length then return text end
-    return (gsub(text:sub(1, length), "[\128-\255]*$", "")) .. "\226\128\166"
-end
+local Cut = ns.Cut
 
 local function Label(item)
     local kind = Kind(item)
@@ -101,8 +97,7 @@ function ns.Shortcuts(inMenu)
 end
 
 function ns.EditShortcuts()
-    ns.db.settingsTab = "questions"
-    ns.OpenClaude("settings")
+    ns.OpenOptions("questions")
 end
 
 ----------------------------------------------------------------------

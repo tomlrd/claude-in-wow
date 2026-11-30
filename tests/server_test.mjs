@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
 const [pluginDir, svFile, realSV] = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
+const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(pluginDir, '.claude-plugin', 'plugin.json'), 'utf8')).version; // in every answer's mark
 const withAddons = process.argv.includes('--addons'); // the tools on the player's own addons, on a real install
 let passed = 0, failed = 0;
 const ok = (name, got, want) => {
@@ -71,7 +72,7 @@ function startServer(wowDir) {
     env: {
       ...process.env, CIW_WOW_DIR: wowDir, CIW_CLIPBOARD_FILE: path.resolve('fakewow/clipboard.txt'),
       CIW_CLAUDE: path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake_claude.mjs'),
-      CIW_CACHE_S: '0', CIW_CATCH_UP_S: '0', CIW_STARTUP_DIR: path.resolve('fakewow/startup'), CIW_HOME_DIR: path.resolve('fakewow/home'), CLAUDE_CONFIG_DIR: path.resolve('fakewow/claude'),
+      CIW_CACHE_S: '0', CIW_CATCH_UP_S: '0', CIW_STARTUP_DIR: path.resolve('fakewow/startup'), CIW_HOME_DIR: path.resolve('fakewow/home'), CLAUDE_CONFIG_DIR: path.resolve('fakewow/claude'), CLAUDE_CODE_SESSION_ID: 'test-session-1', CIW_FRESH_S: process.env.CIW_FRESH_S || '1e12',
       CIW_SILENT_DIR: path.resolve('fakewow'), CIW_KEY: path.resolve('fakewow/key.txt'), ANTHROPIC_API_KEY: 'sk-of-another-program', FAKE_CLAUDE_LOG: path.resolve('fakewow/claude.log'),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -116,8 +117,13 @@ ok('ping', (await request('ping')).result, {});
 ok('unknown method', (await request('nope')).error.code, -32601);
 
 const tools = (await request('tools/list')).result.tools;
-ok('tools', tools.map((t) => t.name), ['game_state', 'listen', 'silent_mode', 'answer_to_game', 'game_functions', 'quests', 'find_item', 'inventory', 'lua_errors', 'screenshots', 'addons', 'saved_variables', 'prices', 'quest_info', 'npc_info', 'item_info', 'gathering', 'import_string', 'numbers']);
-ok('all read-only', tools.every((t) => t.annotations.readOnlyHint), true);
+ok('tools', tools.map((t) => t.name), ['game_state', 'listen', 'silent_mode', 'answer_to_game', 'read_game', 'game_functions', 'quests', 'find_item', 'inventory', 'lua_errors', 'screenshots', 'addons', 'saved_variables', 'prices', 'quest_info', 'npc_info', 'item_info', 'gathering', 'import_string', 'numbers']);
+ok('read-only, but those that write (the addon\'s own files, the clipboard, their own state)', tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name),
+  ['game_state', 'silent_mode', 'answer_to_game', 'read_game', 'quests', 'find_item', 'inventory', 'import_string', 'numbers']);
+ok('those that ask the web', tools.filter((t) => t.annotations.openWorldHint).map((t) => t.name), ['import_string', 'numbers']);
+ok('reading the game: never the chat (other players\' words come only by the player\'s click)', tools.find((t) => t.name === 'read_game').inputSchema.properties.topics.items.enum.includes('chat'), false);
+const { NOT_IN_SILENT_MODE, SILENT_TOOL_NAMES } = await import(pathToFileURL(path.join(pluginDir, 'server/modules.mjs')));
+ok('silent mode: each tool allowed by name or refused', [tools.map((t) => t.name).filter((name) => SILENT_TOOL_NAMES.includes(name) === NOT_IN_SILENT_MODE.has(name)), [...NOT_IN_SILENT_MODE].sort()], [[], ['answer_to_game', 'listen', 'read_game', 'silent_mode']]);
 
 const state = await call('game_state');
 ok('no error', state.isError, false);
@@ -163,6 +169,7 @@ ok('equipped: stats', (await call('inventory', { where: 'equipped' })).data.equi
 const noQuestie = await call('item_info', { query: 'pierre de maraudon' });
 ok('item_info without Questie: what the game says of an item the player has', [noQuestie.data.id, noQuestie.data.inGame.use, noQuestie.data.inGame.owned, noQuestie.data.note.includes('QuestieDB')],
   [17781, 'Lit les instructions du paria.', ['Arden Valcourt: bags'], true]);
+ok('Wowhead\'s page: the version played, in the game\'s language', noQuestie.data.wowhead, 'https://www.wowhead.com/forever/fr/item=17781');
 
 const errors = await call('lua_errors', { limit: 5 });
 ok('errors newest first', errors.data.errors.map((e) => e.kind), ['blocked', 'error']);
@@ -191,6 +198,7 @@ ok('a deeper outline', (await call('saved_variables', { addon: 'elvui', depth: 3
 ok('a path', (await call('saved_variables', { addon: 'ElvUI', path: 'ElvDB.profiles.arden_UI.general' })).data.files[0].value, { fontSize: 12 });
 ok('nothing there', (await call('saved_variables', { addon: 'ElvUI', path: 'ElvDB.nope' })).data.files[0].value, 'nothing at this path');
 ok('an addon saving nothing', (await call('saved_variables', { addon: 'XLoot' })).isError, true);
+ok('saved data: a name alone, never a path', [(await call('saved_variables', { addon: '../SavedVariables/ElvUI' })).isError, (await call('saved_variables', { addon: 'C:\\x\\ElvUI' })).isError], [true, true]);
 
 // Prices
 const prices = await call('prices', { items: ['Minerai de cuivre', '3858', 'chapeau vert', 'Gemme inconnue'] });
@@ -215,6 +223,8 @@ ok('unknown character: an error that lists the others', [nobody.isError, nobody.
 const unknown = await request('tools/call', { name: 'nope', arguments: {} });
 ok('unknown tool', unknown.result.isError, true);
 ok('nothing else on stdout', stray.length, 0);
+for (const line of ['null', '[1]', '7']) server.stdin.write(`${line}\n`);
+ok('a message that is no object: refused, the server goes on', [(await request('ping')).result, stray.map((m) => m.error?.code)], [{}, [-32600, -32600, -32600]]);
 server.stdin.end();
 
 // Photos: the pages addon_test.lua drew, rendered as the game does (white
@@ -283,6 +293,22 @@ ok('photo: Lua errors, not doubled', fresh.data.luaErrors, 2);
 ok('photo: addons still from the snapshot', (await live.call('addons', { search: 'elvui' })).data.addons[0].loaded, true);
 ok('photo: the replaced photo deleted, the player\'s own PNG kept', [fs.existsSync(staleFile), fs.existsSync(ownFile), pageFiles.every((f) => fs.existsSync(f))], [false, true, true]);
 ok('photo: left out of the screenshots', (await live.call('screenshots', { count: 5 })).data.screenshots.map((s) => path.basename(s.path)).filter((n) => n.endsWith('.png')), ['WoWScrnShot_own.png']);
+{ // too old to be read: the addon's pages go, by their header; the player's own stay, listed
+  const oldPage = path.join(shotsDir, 'WoWScrnShot_oldpage.png'), oldOwn = path.join(shotsDir, 'WoWScrnShot_oldown.png');
+  fs.writeFileSync(oldPage, png(1040, 240, paintLines(staleLines)));
+  fs.writeFileSync(oldOwn, png(64, 64, (set) => { for (let i = 0; i < 64; i++) set(63 - i, i); }));
+  const weekAgo = new Date(Date.now() - 8 * 86400e3);
+  for (const file of [oldPage, oldOwn]) fs.utimesSync(file, weekAgo, weekAgo);
+  const listed = (await live.call('screenshots', { count: 20 })).data.screenshots.map((s) => path.basename(s.path));
+  ok('photo: too old, the addon\'s page deleted, the player\'s own kept and listed', [fs.existsSync(oldPage), fs.existsSync(oldOwn), listed.includes('WoWScrnShot_oldown.png'), listed.includes('WoWScrnShot_oldpage.png')], [false, true, true, false]);
+  fs.rmSync(oldOwn);
+  // told by its header, even never read before (only its first rows decoded)
+  const { isPhotoFile } = await import(pathToFileURL(path.join(pluginDir, 'server/photo.mjs')));
+  const tall = path.join(path.resolve('fakewow'), 'tall.png');
+  fs.writeFileSync(tall, png(1040, 3000, paintLines(staleLines)));
+  ok('photo: told by its header', [isPhotoFile(pageFiles[0]), isPhotoFile(tall), isPhotoFile(ownFile), isPhotoFile(path.join(shotsDir, 'WoWScrnShot_new.jpg'))], [true, true, false, false]);
+  fs.rmSync(tall);
+}
 
 // Listening: the photo carried a question from the game's Claude window
 ok('photo: the question sent from the game', [fresh.data.question?.text, fresh.data.question?.kind], ['Que faire de mes sacs ?', 'bags']);
@@ -294,7 +320,7 @@ const copied = await live.call('answer_to_game', { text: `\n${ANSWER}\n` });
 ok('answer to the game: in the clipboard as written, accents kept', [copied.data.copied, fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8')], [true, ANSWER]);
 ok('answer to the game: nothing to copy, an error', (await live.call('answer_to_game', { text: '  ' })).isError, true);
 await live.call('answer_to_game', { text: 'Voilà', question: 1795534604 });
-ok('answer to the game: marked with its question', fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8'), '[claude-in-wow réponse 1795534604]\n\nVoilà');
+ok('answer to the game: marked with its question', fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8'), `[claude-in-wow réponse 1795534604 v=${PLUGIN_VERSION}]\n\nVoilà`);
 live.server.stdin.end();
 const listenScript = path.join(pluginDir, 'server/listen.mjs');
 const listenEnv = { ...process.env, CIW_WOW_DIR: wow, CIW_SILENT_DIR: path.resolve('fakewow') }; // not the player's own silent mode
@@ -428,7 +454,7 @@ fs.rmSync(nextFile);
   let zip = good, hash = null, plugin = { version: '99.0.0', needsAddon: '1.0.0' }, asked = [], base = '', file = null, nothing = false;
   const web = http.createServer((request, answer) => {
     asked.push([request.url, request.headers['user-agent']]);
-    if (request.url === '/latest' && nothing) { answer.statusCode = 404; answer.end('{}'); } else if (request.url === '/latest') answer.end(JSON.stringify({ assets: [{ name: 'release.json', browser_download_url: `${base}/release.json` }, { name: 'a.zip', browser_download_url: file || `${base}/a.zip` }] }));
+    if (request.url === '/latest' && nothing) { answer.statusCode = 404; answer.end('{}'); } else if (request.url === '/latest') answer.end(JSON.stringify({ html_url: `${base}/tag/v1.1.0`, assets: [{ name: 'release.json', browser_download_url: `${base}/release.json` }, { name: 'a.zip', browser_download_url: file || `${base}/a.zip` }] }));
     else if (request.url === '/release.json') answer.end(JSON.stringify({ addon: { version: '1.1.0', file: 'a.zip', sha256: hash || crypto.createHash('sha256').update(zip).digest('hex') }, plugin, notes: { frFR: ['Du neuf', 'a|b\nc'], nope: ['x'] }, curseforge: 'https://www.curseforge.com/wow/addons/claude-in-wow' }));
     else answer.end(zip);
   });
@@ -449,11 +475,15 @@ fs.rmSync(nextFile);
   install('curseforge');
   const looked = told(await updates.answerUpdate({ update: { check: true } }, game));
   ok('updates: what is out', [looked.addon, looked.plugin, looked.pluginNow, looked.checked, looked['notes.frFR'], looked['notes.nope'], fs.existsSync(path.join(own, 'tool.log'))], ['1.1.0', '99.0.0', '1.0.0', 'ok', 'a b c', undefined, false]);
+  ok('updates: their pages, to get them by hand', [looked.curseforge, looked.github], ['https://www.curseforge.com/wow/addons/claude-in-wow', `${base}/tag/v1.1.0`]);
   ok('updates: nothing said of the player', asked.every(([url, agent]) => agent === 'claude-in-wow' && ['/latest', '/release.json'].includes(url)), true);
   const news = path.join(addons, 'claude-in-wow_News');
-  ok('updates: told to the game at its next login', [fs.readFileSync(path.join(news, 'Inbox.lua'), 'utf8').includes('addon=1.1.0'), /^## LoadOnDemand: 1$/m.test(fs.readFileSync(path.join(news, 'claude-in-wow_News.toc'), 'utf8')), (fs.readFileSync(path.join(news, 'claude-in-wow_News.toc'), 'utf8').match(/## Title/g) || []).length], [true, true, 1]);
+  const newsToc = () => fs.readFileSync(path.join(news, 'claude-in-wow_News.toc'), 'utf8');
+  ok('updates: told to the game at its next login', [fs.readFileSync(path.join(news, 'Inbox.lua'), 'utf8').includes('addon=1.1.0'), /^## LoadOnDemand: 1$/m.test(newsToc()), (newsToc().match(/## Title/g) || []).length, newsToc().split('\n')[0]], [true, true, 1, '## Interface: 1']);
   plugin = null;
+  fs.writeFileSync(path.join(dir, 'claude-in-wow.toc'), fs.readFileSync(path.join(dir, 'claude-in-wow.toc'), 'utf8').replace('## Interface: 1', '## Interface: 2'));
   ok('updates: the addon left to CurseForge, unless the player chose GitHub', told(await updates.answerUpdate({ update: {} }, game)).addonState, 'curseforge');
+  ok('updates: the news for the versions of the game the addon is for', newsToc().split('\n')[0], '## Interface: 2');
   ok('updates: nothing downloaded then', [updates.waitingUpdates().length, asked.some(([url]) => url === '/a.zip')], [0, false]);
   put(closed, 'x'); // the game runs
   const fromGitHub = told(await updates.answerUpdate({ update: { from: 'github' } }, game));
@@ -464,7 +494,8 @@ fs.rmSync(nextFile);
   ok('updates: undone, as it was', [updates.undoUpdate().undone?.[0].version, fs.readFileSync(path.join(dir, 'Old.lua'), 'utf8'), fs.existsSync(path.join(dir, 'New.lua'))], ['1.0.0', 'old', false]);
   // what must not get in
   hash = 'f'.repeat(64);
-  ok('updates: not as published: refused', [told(await updates.answerUpdate({ update: { from: 'github' } }, game)).addonState, updates.waitingUpdates().length], ['failed', 0]);
+  const refused = told(await updates.answerUpdate({ update: { from: 'github' } }, game));
+  ok('updates: not as published: refused, nothing more said (the addon shows nothing of it)', [refused.addonState, updates.waitingUpdates().length, refused.error], ['failed', 0, undefined]);
   hash = null;
   for (const [what, files, mode] of [['out of the folder', { 'claude-in-wow/../../x.lua': 'x', 'claude-in-wow/claude-in-wow.toc': 'x' }], ['another addon', { 'Other/Other.toc': 'x' }], ['a drive', { 'claude-in-wow/C:x.lua': 'x', 'claude-in-wow/claude-in-wow.toc': 'x' }], ['a link', { 'claude-in-wow/claude-in-wow.toc': 'x' }, 0xa1ff], ['not the addon', { 'claude-in-wow/x.lua': 'x' }]]) {
     zip = zipOf(files, mode);
@@ -503,7 +534,8 @@ fs.rmSync(nextFile);
   nothing = true;
   ok('updates: nothing published yet: said', told(await updates.answerUpdate({ update: {} }, game)).checked, 'none');
   web.close();
-  ok('updates: GitHub not reached: said', told(await updates.answerUpdate({ update: {} }, game)).checked, 'failed');
+  const unreached = told(await updates.answerUpdate({ update: {} }, game));
+  ok('updates: GitHub not reached: said', [unreached.checked, unreached.error], ['failed', undefined]);
   for (const [name, value] of Object.entries(keep)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   fs.rmSync(own, { recursive: true, force: true });
 }
@@ -553,8 +585,8 @@ fs.rmSync(nextFile);
   const slotOf = (n) => path.join(wow, `Interface/AddOns/claude-in-wow_S${String(n).padStart(3, '0')}`);
   const made = [];
   fs.mkdirSync(inbox, { recursive: true });
-  for (const n of [241, 242]) { const f = path.join(inbox, `${n}.wav`); if (!fs.existsSync(f)) { fs.writeFileSync(f, ''); made.push(f); } }
-  for (const n of [191, 192]) if (!fs.existsSync(slotOf(n))) { fs.mkdirSync(slotOf(n), { recursive: true }); const { slotFile } = await import(pathToFileURL(path.join(pluginDir, 'server/slots.mjs'))); fs.mkdirSync(path.dirname(slotFile(wow, n)), { recursive: true }); fs.writeFileSync(slotFile(wow, n), ''); made.push(slotOf(n)); }
+  for (const n of [241, 242, 243, 244]) { const f = path.join(inbox, `${n}.wav`); if (!fs.existsSync(f)) { fs.writeFileSync(f, ''); made.push(f); } }
+  for (const n of [191, 192, 193]) if (!fs.existsSync(slotOf(n))) { fs.mkdirSync(slotOf(n), { recursive: true }); const { slotFile } = await import(pathToFileURL(path.join(pluginDir, 'server/slots.mjs'))); fs.mkdirSync(path.dirname(slotFile(wow, n)), { recursive: true }); fs.writeFileSync(slotFile(wow, n), ''); made.push(slotOf(n)); }
   const { slotFile } = await import(pathToFileURL(path.join(pluginDir, 'server/slots.mjs')));
   const spareFile = path.join(shotsDir, 'WoWScrnShot_spare.png');
   const spareAt = askedAt + 40;
@@ -564,6 +596,23 @@ fs.rmSync(nextFile);
   fs.writeFileSync(spareFile, png(1040, 240, paintLines([{ x: 4, y: 4, text: head.toString('base64') }, ...text.match(/.{1,100}/g).map((t, i) => ({ x: 4, y: 12 + i * 8, text: t }))])));
   const saidDir = path.resolve('fakewow/said');
   fs.mkdirSync(saidDir, { recursive: true });
+  // the session's own file: its model and effort (a subagent's line left out)
+  const sessionDir = path.resolve('fakewow/claude/projects/F--Play');
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const line = (entry) => JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), ...entry });
+  fs.writeFileSync(path.join(sessionDir, 'test-session-1.jsonl'), [
+    line({ message: { model: 'claude-sonnet-5-5' }, effort: 'medium' }),
+    JSON.stringify({ type: 'user', message: { content: 'Où ?' } }),
+    line({ message: { model: 'claude-opus-5-5' }, effort: 'high' }),
+    line({ message: { model: 'claude-haiku-5-5' }, effort: 'low', isSidechain: true }),
+    '',
+  ].join('\n'));
+  {
+    const { sessionModel, sessionFile } = await import(pathToFileURL(path.join(pluginDir, 'server/session.mjs')));
+    const root = path.resolve('fakewow/claude/projects');
+    ok('the session\'s model and effort: its last message, a subagent\'s left out', sessionModel(sessionFile({ id: 'test-session-1', root })), { model: 'claude-opus-5-5', effort: 'high' });
+    ok('the session\'s file: else the newest of the folder worked in', [sessionFile({ id: '', cwd: 'F:\\Play', root }), sessionModel(null)], [path.join(sessionDir, 'test-session-1.jsonl'), { model: null, effort: null }]);
+  }
   const keptDir = process.env.CIW_SILENT_DIR;
   process.env.CIW_SILENT_DIR = saidDir;
   const talker = startServer(wow);
@@ -571,14 +620,102 @@ fs.rmSync(nextFile);
   await talker.request('initialize', { protocolVersion: '2025-06-18' });
   const one = (await talker.call('answer_to_game', { text: 'Au **nord**.', asked: ' Où est Ti\'ik ? ', sound: false })).data;
   const written = fs.readFileSync(slotFile(wow, 191), 'utf8');
-  ok('said in the session: in the first place set apart, with what was asked', [one.delivered, /\[claude-in-wow dit (\d+)\]\n\nOù est Ti'ik \?\n\n\[claude-in-wow réponse \1\]\n\nAu \*\*nord\*\*\./.test(written), fs.statSync(path.join(inbox, '241.wav')).size > 0, one.places.startsWith('1 more'), one.next], [true, true, true, true, undefined]);
+  ok('said in the session: in the first place set apart, with what was asked', [one.delivered, /\[claude-in-wow dit (\d+)\]\n\nOù est Ti'ik \?\n\n\[claude-in-wow réponse \1 m=opus-5\.5 e=high v=[\d.]+\]\n\nAu \*\*nord\*\*\./.test(written), fs.statSync(path.join(inbox, '241.wav')).size > 0, one.places.startsWith('1 more'), one.next], [true, true, true, true, undefined]);
   const two = (await talker.call('answer_to_game', { text: 'Au sud.', asked: 'Et lui ?', sound: false })).data;
   ok('said in the session: the next one, then no place is left', [two.delivered, fs.readFileSync(slotFile(wow, 192), 'utf8').includes('Et lui ?'), two.places.startsWith('No place')], [true, true, true]);
   const three = (await talker.call('answer_to_game', { text: 'Rien.', asked: 'Encore ?', sound: false })).data;
   ok('said in the session: to paste when no place is left', [three.delivered, three.copied, /^\[claude-in-wow dit \d+\]\n\nEncore \?/.test(fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8'))], [false, true, true]);
+  { // the player no longer has a session answer: the places told before are not used
+    const shot = (file, savedAt, more) => {
+      const body = Buffer.from(JSON.stringify({ key: 'Arden Valcourt', savedAt, character: {}, ...more }));
+      const b64 = body.toString('base64').replace(/=+$/, '');
+      const top = Buffer.from(`CIW1 ${savedAt} 1 1 100 ${Math.ceil(b64.length / 100)} ${body.length} ${adler32(body)} 8 json 1040 240`.padEnd(72));
+      fs.writeFileSync(file, png(1040, 240, paintLines([{ x: 4, y: 4, text: top.toString('base64') }, ...b64.match(/.{1,100}/g).map((t, i) => ({ x: 4, y: 12 + i * 8, text: t }))])));
+    };
+    const toldFile = path.join(shotsDir, 'WoWScrnShot_told.png'), leftFile = path.join(shotsDir, 'WoWScrnShot_left.png');
+    shot(toldFile, spareAt + 5, { spare: { at: spareAt + 500, list: [{ signal: 241, slot: 191, from: 1 }] } });
+    shot(leftFile, spareAt + 6, {}); // newer, with no places: no session answers
+    const four = (await talker.call('answer_to_game', { text: 'Personne.', asked: 'Toujours là ?', sound: false })).data;
+    ok('said in the session: no longer listened to, to paste', [four.delivered, four.copied, fs.readFileSync(slotFile(wow, 191), 'utf8').includes('Toujours là')], [false, true, false]);
+    for (const f of [toldFile, leftFile]) fs.rmSync(f, { force: true });
+  }
   const asked = (await talker.call('answer_to_game', { text: 'Voilà', question: 1795534604, asked: 'x', sound: false })).data;
   ok('a question of the game: what to run to listen again', [asked.next.includes('listen.mjs" --after 1795534604'), asked.places], [true, undefined]);
+  ok('a question of the game: answered with the session\'s model and effort', fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8').split('\n')[0], `[claude-in-wow réponse 1795534604 m=opus-5.5 e=high v=${PLUGIN_VERSION}]`);
   talker.server.stdin.end();
+
+  // The game as it is now: a photo asked of it when what is noted is old, by the signal it
+  // set apart for that
+  const photoOf = (file, savedAt, more) => {
+    const body = Buffer.from(JSON.stringify({ key: 'Arden Valcourt', savedAt, character: { character: { level: 54 } }, ...more }));
+    const b64 = body.toString('base64').replace(/=+$/, '');
+    const top = Buffer.from(`CIW1 ${savedAt} 1 1 100 ${Math.ceil(b64.length / 100)} ${body.length} ${adler32(body)} 8 json 1040 240`.padEnd(72));
+    fs.writeFileSync(file, png(1040, 240, paintLines([{ x: 4, y: 4, text: top.toString('base64') }, ...b64.match(/.{1,100}/g).map((t, i) => ({ x: 4, y: 12 + i * 8, text: t }))])));
+  };
+  const now = () => Math.floor(Date.now() / 1000);
+  const aside = path.resolve('fakewow/aside'); // the photos so far, newer: put back after
+  fs.mkdirSync(aside, { recursive: true });
+  const setAside = fs.readdirSync(shotsDir).filter((name) => /.png$/i.test(name));
+  for (const name of setAside) fs.renameSync(path.join(shotsDir, name), path.join(aside, name));
+  const askFile = path.join(shotsDir, 'WoWScrnShot_ask.png'), takenFile = path.join(shotsDir, 'WoWScrnShot_taken.png'), oldFile = path.join(shotsDir, 'WoWScrnShot_old.png');
+  photoOf(askFile, now() - 5, { ask: { signal: 243, from: now() - 5 }, spare: { at: now() - 5, list: [] } }); // a session answers: the game listens // newer than the snapshot the addon's tests left
+  const runningFile = path.resolve('fakewow/running');
+  fs.writeFileSync(runningFile, '');
+  const keptEnv = { fresh: process.env.CIW_FRESH_S, running: process.env.CIW_GAME_RUNNING };
+  Object.assign(process.env, { CIW_FRESH_S: '2', CIW_GAME_RUNNING: runningFile });
+  const asker = startServer(wow);
+  for (const [name, value] of Object.entries({ CIW_FRESH_S: keptEnv.fresh, CIW_GAME_RUNNING: keptEnv.running })) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  await asker.request('initialize', { protocolVersion: '2025-06-18' });
+  const flag = path.join(inbox, '243.wav');
+  const stateNow = asker.call('game_state', {});
+  const bags = asker.call('inventory', {});
+  for (const end = Date.now() + 5000; Date.now() < end && !(fs.statSync(flag).size > 0); await new Promise((r) => setTimeout(r, 50)));
+  const heardAsk = fs.statSync(flag).size > 0;
+  await new Promise((r) => setTimeout(r, 1100));
+  photoOf(takenFile, now(), {});
+  const [fresh, fresher] = [(await stateNow).data, (await bags).data];
+  ok('an old snapshot: a photo asked of the game, silent, then read', [heardAsk, fs.readFileSync(flag).subarray(44).every((b) => b === 0), fresh.photo, fresher.photo === fresh.photo, fresh.level], [true, true, 'A photo was just taken in the game: this is the game as it is now.', true, 54]);
+  const recent = (await asker.call('quests', {})).data;
+  ok('a recent one: nothing asked', recent.photo, undefined);
+  {
+    const { withPhoto } = await import(pathToFileURL(path.join(pluginDir, 'server/photo.mjs')));
+    const merged = withPhoto({ characters: { A: { group: { members: [1] }, marks: { 1: {} }, level: 3 } } }, { key: 'A', savedAt: 5, character: { group: false, marks: false, level: 4 } }).characters.A;
+    ok('a photo saying no group, no marks: the old ones of the snapshot gone', [merged.group, merged.marks, merged.level], [undefined, undefined, 4]);
+  }
+  fs.writeFileSync(flag, '');
+  fs.rmSync(takenFile);
+  photoOf(oldFile, now() - 5, { ask: { signal: 243, from: now() } }); // no session: the game does not listen
+  const none = (await asker.call('game_state', {})).data;
+  ok('the game not listening: nothing asked, the player is to take it', [none.photo.startsWith('No photo could be asked'), fs.statSync(flag).size], [true, 0]);
+  fs.rmSync(runningFile);
+  const closed = (await asker.call('game_state', {})).data;
+  ok('the game closed: what was noted, nothing asked', closed.photo, undefined);
+  ok('reading the game closed: refused', (await asker.call('read_game', { reads: ['GetBindLocation()'] })).raw.includes('The game is closed'), true);
+
+  // Reading the game for Claude: asked in a place set apart, read by the game, back in a photo
+  fs.writeFileSync(runningFile, '');
+  const readFile = path.join(shotsDir, 'WoWScrnShot_read.png'), backFile = path.join(shotsDir, 'WoWScrnShot_back.png');
+  photoOf(readFile, now(), { spare: { at: now() + 1000, list: [{ signal: 244, slot: 193, from: 1 }] } });
+  ok('reading nothing: refused', (await asker.call('read_game', {})).raw.includes('Nothing to read'), true);
+  const reading = asker.call('read_game', { topics: ['guild', 'nonsense', 'chat'], reads: ['IsSpellKnown(18629)', 'two\nlines'] });
+  let asking = '';
+  for (const end = Date.now() + 5000; Date.now() < end && !asking.includes('lis '); await new Promise((r) => setTimeout(r, 50))) asking = fs.readFileSync(slotFile(wow, 193), 'utf8');
+  const readId = Number(asking.match(/\[claude-in-wow lis (\d+)\]/)?.[1]);
+  ok('asked in the place set apart: the topics, one call a line, silent', [asking.includes(`[claude-in-wow lis ${readId}]\ntopics guild\nIsSpellKnown(18629)\n]`), fs.readFileSync(path.join(inbox, '244.wav')).subarray(44).every((b) => b === 0)], [true, true]);
+  await new Promise((r) => setTimeout(r, 1100));
+  photoOf(backFile, now(), { reads: [{ id: readId, read: { guild: { members: [] }, reads: [{ read: 'IsSpellKnown(18629)', value: true }] } }] });
+  const back = (await reading).data;
+  ok('what the game read, back from its photo', [back.read.reads[0].value, back.read.guild.members.length, back.placesLeft], [true, 0, 0]);
+  ok('no place left: the player clicks instead', (await asker.call('read_game', { reads: ['GetBindLocation()'] })).raw.includes('The game could not be asked'), true);
+  const laterFile = path.join(shotsDir, 'WoWScrnShot_later.png');
+  photoOf(laterFile, now() + 1, {});
+  await asker.call('game_state', {});
+  ok('a photo carrying what the game read stays a moment, a newer one taken', [fs.existsSync(backFile), fs.existsSync(laterFile)], [true, true]);
+  for (const f of [readFile, backFile, laterFile]) fs.rmSync(f, { force: true });
+  fs.rmSync(runningFile);
+  asker.server.stdin.end();
+  for (const f of [askFile, takenFile, oldFile]) fs.rmSync(f, { force: true });
+  for (const name of setAside) fs.renameSync(path.join(aside, name), path.join(shotsDir, name));
   fs.rmSync(spareFile, { force: true });
   fs.rmSync(saidDir, { recursive: true, force: true });
   for (const f of made) fs.rmSync(f, { recursive: true, force: true });
@@ -592,7 +729,7 @@ const waitFor = async (test, ms = 20000) => {
   return false;
 };
 const clipboardText = () => { try { return fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8'); } catch { return ''; } };
-const isCopy = (question, n, model = 'opus-5.5') => new RegExp(`^\\[claude-in-wow réponse ${question.at} session=session- n=${n} s=\\d+ m=${model} c=\\d+ t=\\d+ r=\\d+ d=[\\d,]+ l=de\\]\\n\\nRéponse : ${question.text.replace('?', '\\?')}$`);
+const isCopy = (question, n, model = 'opus-5.5') => new RegExp(`^\\[claude-in-wow réponse ${question.at} session=session- n=${n} s=\\d+ m=${model} c=\\d+ t=\\d+ r=\\d+ d=[\\d,]+ l=de v=[\\d.]+\\]\\n\\nRéponse : ${question.text.replace('?', '\\?')}$`);
 const silentServer = startServer(wow);
 await silentServer.request('initialize', { protocolVersion: '2025-06-18' });
 process.env.CIW_SILENT_DIR = path.resolve('fakewow'); // here too
@@ -620,7 +757,7 @@ const t1 = ask({ at: askedAt + 60, text: 'Où est Lard ?', tab: 'Conversation A'
 ok('silent mode: a new question answered and copied', await waitFor(() => isCopy(t1, 2).test(clipboardText())), true);
 ok('silent mode: claude -p with the tools, the session resumed, saved', [last().args.slice(0, 5), Boolean(option(last(), '--resume')), last().args.includes('--no-session-persistence'), last().args.includes('--model'), last().args.includes('--effort')],
   [['-p', '--output-format', 'stream-json', '--verbose', '--allowedTools'], true, false, false, false]);
-ok('silent mode: the tokens the answer took, in its mark', / c=31 t=31102 r=30000 d=\d+,\d+,\d+,0,100,1 l=de\]/.test(clipboardText()), true);
+ok('silent mode: the tokens the answer took, in its mark', / c=31 t=31102 r=30000 d=\d+,\d+,\d+,0,100,1 l=de v=[\d.]+\]/.test(clipboardText()), true);
 const session = option(last(), '--resume');
 const t2 = ask({ at: askedAt + 70, text: 'Et mes sacs ?', kind: 'bags', tab: 'Conversation B' });
 ok('silent mode: the next question too, whatever its tab, in the same session', [await waitFor(() => isCopy(t2, 3).test(clipboardText())), option(last(), '--resume') === session, last().prompt.includes('Conversation B')], [true, true, true]);
@@ -705,9 +842,9 @@ ok('silent mode: one session kept, the one replaced erased, no other touched', [
   ok('share: no sessions at all', [await planLedger('x', { root: path.resolve('fakewow/nowhere') }).refresh()], [undefined]);
 }
 const plan1 = ask({ at: askedAt + 162, text: 'Et mon forfait ?' });
-ok('silent mode: the plan in the mark, as claude says it', [await waitFor(() => clipboardText().includes(`réponse ${plan1.at} `)), / p=5h:30:1795567200:750,7d:56:1795870800:1400,7d-opus:10:1795870800:250 l=de\]/.test(clipboardText())], [true, true]);
+ok('silent mode: the plan in the mark, as claude says it', [await waitFor(() => clipboardText().includes(`réponse ${plan1.at} `)), / p=5h:30:1795567200:750,7d:56:1795870800:1400,7d-opus:10:1795870800:250 l=de v=[\d.]+\]/.test(clipboardText())], [true, true]);
 const plan3 = ask({ at: askedAt + 163, text: 'Mon forfait sans la part ?', options: { off: ['planShare'] } });
-ok('silent mode: the game\'s part left out', [await waitFor(() => clipboardText().includes(`réponse ${plan3.at} `)), / p=5h:30:1795567200,7d:56:1795870800,7d-opus:10:1795870800 l=de\]/.test(clipboardText())], [true, true]);
+ok('silent mode: the game\'s part left out', [await waitFor(() => clipboardText().includes(`réponse ${plan3.at} `)), / p=5h:30:1795567200,7d:56:1795870800,7d-opus:10:1795870800 l=de v=[\d.]+\]/.test(clipboardText())], [true, true]);
 const plan2 = ask({ at: askedAt + 164, text: 'Mon forfait épuisé ?', options: { language: 'itIT' } });
 ok('silent mode: no answer, the plan may be why', [await waitFor(() => clipboardText().includes(`réponse ${plan2.at} p=5h:30:`)), clipboardText().includes('il limite del tuo piano è stato raggiunto')], [true, true]);
 // an API key of the player's: given to claude alone, paid by use; never another program's
@@ -715,9 +852,9 @@ ok('silent mode: another program\'s API key is never used', last().key, undefine
 const KEYQ = [null, 'Avec ma clé', 'Encore avec ma clé', 'Ma clé, refusée', 'Sans ma clé'];
 fs.writeFileSync(path.resolve('fakewow/key.txt'), 'sk-test-key\n');
 const key1 = ask({ at: askedAt + 164.1, text: 'Avec ma clé ?' });
-ok('silent mode: with the player\'s key, a new session, its price in the mark', [await waitFor(() => clipboardText().includes(KEYQ[1])), last().key, option(last(), '--resume'), / u=30000 l=de\]/.test(clipboardText())], [true, 'sk-test-key', null, true]);
+ok('silent mode: with the player\'s key, a new session, its price in the mark', [await waitFor(() => clipboardText().includes(KEYQ[1])), last().key, option(last(), '--resume'), / u=30000 l=de v=[\d.]+\]/.test(clipboardText())], [true, 'sk-test-key', null, true]);
 const key2 = ask({ at: askedAt + 164.2, text: 'Encore avec ma clé ?' });
-ok('silent mode: resumed, the price of this answer alone', [await waitFor(() => clipboardText().includes(KEYQ[2])), Boolean(option(last(), '--resume')), / u=20000 l=de\]/.test(clipboardText())], [true, true, true]);
+ok('silent mode: resumed, the price of this answer alone', [await waitFor(() => clipboardText().includes(KEYQ[2])), Boolean(option(last(), '--resume')), / u=20000 l=de v=[\d.]+\]/.test(clipboardText())], [true, true, true]);
 const key3 = ask({ at: askedAt + 164.3, text: 'Ma clé, refusée ?', options: { language: 'frFR' } });
 ok('silent mode: a key refused, said so', [await waitFor(() => clipboardText().includes('Votre clé API a été refusée.')), clipboardText().includes('Votre clé API a été refusée.')], [true, true]);
 fs.rmSync(path.resolve('fakewow/key.txt'));
@@ -775,10 +912,18 @@ ok('silent mode: only the addon\'s own files', [await waitFor(() => clipboardTex
 const t21 = ask({ at: askedAt + 210, text: 'Pas installé ?', signal: 8, slot: 5 });
 ok('silent mode: files that are not there are not made', [await waitFor(() => clipboardText().includes(`réponse ${t21.at} `)), fs.existsSync(signal('008')), fs.existsSync(slot('005'))], [true, false, false]);
 const inGame = await silentServer.call('answer_to_game', { text: 'Par la conversation', question: t18.at });
-ok('answer to the game: shown in it when the question asks for that, the clipboard left alone', [inGame.data.delivered, inGame.data.copied, clipboardText().includes('Par la conversation'), fs.statSync(signal('007')).size > 1000, fs.readFileSync(slot('003'), 'utf8').includes(`[claude-in-wow réponse ${t18.at}]\n\nPar la conversation\n]=]`)], [true, false, false, true, true]);
+ok('answer to the game: shown in it when the question asks for that, the clipboard left alone', [inGame.data.delivered, inGame.data.copied, clipboardText().includes('Par la conversation'), fs.statSync(signal('007')).size > 1000, fs.readFileSync(slot('003'), 'utf8').includes(`[claude-in-wow réponse ${t18.at} m=opus-5.5 e=high v=${PLUGIN_VERSION}]\n\nPar la conversation\n]=]`)], [true, false, false, true, true]);
 const { installedAddons } = await import(pathToFileURL(path.join(pluginDir, 'server/addons.mjs')));
 fs.writeFileSync(path.join(addonsDir, 'claude-in-wow_S003', 'claude-in-wow_S003.toc'), '## Interface: 16001\n## Title: slot\nInbox.lua\n');
-ok('the slots are not listed among the addons', installedAddons(wow).some((a) => a.name.startsWith('claude-in-wow_S')), false);
+fs.mkdirSync(path.join(addonsDir, 'claude-in-wow_News'), { recursive: true });
+fs.writeFileSync(path.join(addonsDir, 'claude-in-wow_News', 'claude-in-wow_News.toc'), '## Interface: 16001\n## Title: news\nInbox.lua\n');
+ok('the slots and the news are not listed among the addons', installedAddons(wow).some((a) => a.name.startsWith('claude-in-wow_')), false);
+fs.rmSync(path.join(addonsDir, 'claude-in-wow_News'), { recursive: true });
+ok('the addons: titles and notes in the game\'s language, else as they are', [installedAddons(wow, 'frFR').find((a) => a.name === 'Questie').notes, installedAddons(wow).find((a) => a.name === 'Questie').notes, installedAddons(wow, 'deDE').find((a) => a.name === 'Questie').notes], ['Assistant de quêtes', 'Quest helper', 'Quest helper']);
+{
+  const { nodeNames } = await import(pathToFileURL(path.join(pluginDir, 'server/gather.mjs')));
+  ok('gathering: node names in the game\'s language', [nodeNames(wow, 'frFR').Mining.get(206), nodeNames(wow, 'enUS').Mining.get(206), nodeNames(wow, 'deDE').Mining.get(206)], ['Gisement de mithril', 'Mithril Deposit', 'Mithril Deposit']);
+}
 // what was read in the game for a question goes to Claude with it, and how to
 // propose more
 const t24 = ask({ at: askedAt + 212, text: 'Ma guilde ?', read: { guild: { name: 'Cuvée Spéciale', online: [{ name: 'Torvald', zone: 'Orgrimmar' }] } } });
@@ -799,24 +944,32 @@ const seenBy = await new Promise((resolve) => {
 ok('a session the player sees: its question is printed there, while the silent mode runs', seenBy.includes('Pour la session visible ?') && seenBy.includes(`question=${bySession26.at}`), true);
 const t26 = ask({ at: askedAt + 218, text: 'Sans pastilles ?', options: { off: ['chips', 'actions', '; rm', 'web'] } });
 ok('silent mode: leaves the question for the session', [await waitFor(() => clipboardText().includes(`réponse ${t26.at} `)), fs.readFileSync(path.resolve('fakewow/claude-in-wow-silent.log'), 'utf8').slice(before26).includes('Pour la session')], [true, false]);
-ok('silent mode: what the player turned off is told', [await waitFor(() => clipboardText().includes(`réponse ${t26.at} `)), last().prompt.includes("The player's limits: no questions block; no buttons block; do not search the web."), option(last(), '--tools'), option(last(), '--allowedTools')], [true, true, 'Read,Grep,Glob', 'mcp__claude-in-wow,Read,Grep,Glob']);
+const allowedOf = (call, mcp) => option(call, '--allowedTools').split(',').filter((tool) => tool.startsWith('mcp__') === mcp);
+const envOf = (call) => JSON.parse(fs.readFileSync(option(call, '--mcp-config'), 'utf8')).mcpServers['claude-in-wow'].env;
+ok('silent mode: what the player turned off is told', [await waitFor(() => clipboardText().includes(`réponse ${t26.at} `)), last().prompt.includes("The player's limits: no questions block; no buttons block; do not search the web."), option(last(), '--tools'), allowedOf(last(), false), option(last(), '--add-dir'), option(last(), '--permission-prompts')], [true, true, 'Read,Grep,Glob', [], wow, 'none']);
+ok('silent mode: the tools that read alone, by name', [allowedOf(last(), true).length, allowedOf(last(), true).every((tool) => SILENT_TOOL_NAMES.includes(tool.replace('mcp__claude-in-wow__', ''))), allowedOf(last(), true).some((tool) => /read_game|answer_to_game|silent_mode|listen/.test(tool))], [SILENT_TOOL_NAMES.length, true, false]);
+ok('silent mode: the server told it is the silent mode, the web turned off', [envOf(last()).CIW_SILENT_MODE, envOf(last()).CIW_WEB], ['1', 'no']);
 const tWeb = ask({ at: askedAt + 219, text: 'Avec internet ?', options: { off: ['searches', 'addons'] } });
 ok('silent mode: how far it may look', [await waitFor(() => clipboardText().includes(`réponse ${tWeb.at} `)), last().prompt.includes('two calls of tools at most'), option(last(), '--tools'), last().args.includes('--add-dir')], [true, true, 'WebSearch,WebFetch', false]);
-ok('silent mode: the addons limited, their tools refused', JSON.parse(fs.readFileSync(option(last(), '--mcp-config'), 'utf8')).mcpServers['claude-in-wow'].env.CIW_ADDONS, 'no');
+ok('silent mode: the addons limited, their tools refused', [envOf(last()).CIW_ADDONS, envOf(last()).CIW_WEB], ['no', 'yes']);
 const tAll = ask({ at: askedAt + 219.5, text: 'Sans limite ?' });
 await waitFor(() => clipboardText().includes(`réponse ${tAll.at} `));
-ok('silent mode: no limit at first', [option(last(), '--tools'), option(last(), '--allowedTools'), last().args.includes('--add-dir'), last().prompt.includes('limits')], ['WebSearch,WebFetch,Read,Grep,Glob', 'mcp__claude-in-wow,WebSearch,WebFetch,Read,Grep,Glob', true, false]);
+ok('silent mode: no limit at first; the addons\' data may hold players\' words: a list of sites only, the game\'s files alone',
+  [option(last(), '--tools'), allowedOf(last(), false).filter((tool) => !tool.startsWith('WebFetch(domain:')), allowedOf(last(), false).includes('WebFetch(domain:www.wowhead.com)'), option(last(), '--add-dir'), last().prompt.includes('limits')],
+  ['WebSearch,WebFetch,Read,Grep,Glob', ['WebSearch'], true, wow, false]);
+const tOpen = ask({ at: askedAt + 219.6, text: 'Tout le web ?', options: { openWeb: true } });
+ok('silent mode: the whole web when the player opens it, the addons read all the same', [await waitFor(() => Boolean(last()?.prompt?.includes('Tout le web'))), allowedOf(last(), false).includes('WebFetch'), allowedOf(last(), false).some((tool) => tool.startsWith('WebFetch(domain:'))], [true, true, false]);
 const tChat = ask({ at: askedAt + 219.7, text: 'Que dit le chat ?', read: { chat: { lines: [] } } });
 await waitFor(() => clipboardText().includes(`réponse ${tChat.at} `));
 ok('silent mode: players\' chat in the session: a list of sites only', [option(last(), '--allowedTools').includes('WebFetch(domain:www.wowhead.com)'), option(last(), '--allowedTools').split(',').includes('WebFetch'), option(last(), '--tools')], [true, false, 'WebSearch,WebFetch,Read,Grep,Glob']);
 // the modules: what Claude is started with, the player's own files over the plugin's
 const { loadModules, systemPrompt } = await import(pathToFileURL(path.join(pluginDir, 'server/modules.mjs')));
-ok('modules: each with its key, in order', loadModules().map((m) => m.key), ['answer', 'places', 'route', 'players', 'gameLinks', 'web', 'chips', 'why', 'actions', 'strings', 'marks', 'addons']);
+ok('modules: each with its key, in order', loadModules().map((m) => m.key), ['answer', 'places', 'route', 'players', 'gameLinks', 'web', 'chips', 'why', 'sources', 'actions', 'strings', 'marks', 'addons']);
 fs.mkdirSync(path.resolve('fakewow/modules'), { recursive: true });
 fs.writeFileSync(path.resolve('fakewow/modules/30-players.md'), '---\nkey: players\ntitle: Mine\n---\nMy own words.');
 fs.writeFileSync(path.resolve('fakewow/modules/99-more.md'), 'One more.');
 const own = loadModules(path.resolve('fakewow'));
-ok('modules: the player\'s own replace and add', [own.find((m) => m.key === 'players').text, own.at(-1).key, own.length], ['My own words.', 'more', 13]);
+ok('modules: the player\'s own replace and add', [own.find((m) => m.key === 'players').text, own.at(-1).key, own.length], ['My own words.', 'more', 14]);
 ok('quests: those handed in, as the game says', (await silentServer.call('quests', { ids: [7, 8, 7029] })).data.quests.map((q) => [q.id, q.inLog, q.handedIn]), [[7, false, true], [8, false, false], [7029, true, false]]);
 // import strings: the format, the aura, their marks
 {
@@ -844,6 +997,10 @@ ok('quests: those handed in, as the game says', (await silentServer.call('quests
   asked.length = 0;
   await linkNames('**Darkmoon Storage Box**', new Set(), look);
   ok('names: asked once', asked.length, 0);
+  const { ownNames } = await import(pathToFileURL(path.join(pluginDir, 'server/names.mjs')));
+  const mine = ownNames({ characters: { 'Arden Valcourt': {}, 'Vexa - Hyjal': {} }, places: [{ name: 'Désolace' }] });
+  await linkNames('**Valcourt**, **Arden**, **Vexa**, **Desolace** et **Arden Valcourt**', mine, look);
+  ok('names: the player\'s own, whole and each part, and the places, never looked up', [['arden valcourt', 'arden', 'valcourt', 'vexa - hyjal', 'vexa', 'hyjal', 'desolace'].every((name) => mine.has(name)), asked], [true, []]);
 }
 // the versions of the game
 {
@@ -898,8 +1055,9 @@ ok('a block without its fence: put in one', fenced('Voilà.\n\n[claude-in-wow] q
 ok('questions under a heading: their block', fenced('Voilà.\n\n**Questions suivantes**\nQue vend Shaderz ?\n- Où est Lard ? | topics chat'), `Voilà.\n\n${fence}\n[claude-in-wow] questions\nQue vend Shaderz ?\nOù est Lard ? | topics chat\n${fence}`);
 ok('a heading that is not one: left', fenced('Les questions suivantes\n\nsont posées.'), 'Les questions suivantes\n\nsont posées.');
 ok('a block with its fence: left', fenced(proposed(['Que vend Shaderz ?'])), proposed(['Que vend Shaderz ?']));
-ok('an older addon: no blocks it does not know', [readLines({}).join(' '), readLines({ options: { blocks: ['route', 'why'] } }).join(' '), readLines({ options: { blocks: ['route', 'why'], off: ['route'] } }).join(' ')],
-  [' Their addon is older: no route block; no why block.', '', " The player's limits: no route block."]);
+ok('an older addon: no blocks it does not know', [readLines({}).join(' '), readLines({ options: { blocks: ['route', 'why'] } }).join(' '), readLines({ options: { blocks: ['route', 'why', 'sources'], off: ['route'] } }).join(' ')],
+  [' Their addon is older: no route block; no why block; no sources block.', ' Their addon is older: no sources block.', " The player's limits: no route block."]);
+ok('the sources turned off: no sources block', readLines({ options: { blocks: ['route', 'why', 'sources'], off: ['sources'] } }).join(' '), " The player's limits: no sources block.");
 ok('a route and how it was found, without their fences: put in some', fenced('Par là.\n\n[claude-in-wow] route Scholomance\n1422:69.7:73.2 | Entre\n\n[claude-in-wow] why\nTon journal.').match(/```/g).length, 4);
 ok('questions proposed: the other blocks untouched', keepRelated(`A\n\n${fence}\n[claude-in-wow] boutons\ninviter Merrin\n${fence}`, 'merci').text.includes('inviter Merrin'), true);
 // the functions that only read
@@ -917,6 +1075,12 @@ fs.writeFileSync(path.join(addonsDir, 'claude-in-wow_S020', 'autre.lua'), '-- no
 fs.writeFileSync(path.join(addonsDir, 'claude-in-wow_S011', 'note.txt'), 'put there by the player');
 ok('slots: taken away, but for folders with anything else in them', [setSlots(wow, 10), slotDirs().slice(10)], [{ made: 0, removed: 1 }, ['claude-in-wow_S011', 'claude-in-wow_S020']]);
 ok('slots: a number out of bounds changes nothing', [setSlots(wow, -1), setSlots(wow, 5000), setSlots(wow, '30'), setSlots(wow, undefined), slotDirs().length], [{ made: 0, removed: 0 }, { made: 0, removed: 0 }, { made: 0, removed: 0 }, { made: 0, removed: 0 }, 12]);
+{ // the versions of the game the addon is for: theirs too, written again when it changes
+  const slotToc = (n) => fs.readFileSync(path.join(addonsDir, `claude-in-wow_S${n}`, `claude-in-wow_S${n}.toc`), 'utf8');
+  const before = slotToc('011');
+  fs.writeFileSync(path.join(addonsDir, 'claude-in-wow', 'claude-in-wow.toc'), '## Interface: 11508, 99999\n## Title: claude-in-wow\n');
+  ok('slots: the addon\'s versions of the game, only in those made here', [setSlots(wow, 10), slotToc('001').split('\n')[0], slotToc('010').split('\n')[0], slotToc('011') === before], [{ made: 0, removed: 0 }, '## Interface: 11508, 99999', '## Interface: 11508, 99999', true]);
+}
 const t22 = ask({ at: askedAt + 220, text: 'Vingt ?', options: { slots: 20 } });
 ok('silent mode: the slots follow the player\'s choice', [await waitFor(() => clipboardText().includes(`réponse ${t22.at} `)), slotDirs().length], [true, 20]);
 const t23 = ask({ at: askedAt + 230, text: 'Sans mini-addons ?', options: { slots: 0 } });
@@ -969,6 +1133,43 @@ ok('silent mode: stopped by the player, not to be started again', JSON.parse(fs.
 }
 silentServer.server.stdin.end();
 silentFiles.forEach((file) => fs.rmSync(file));
+ok('silent mode: its files written whole, nothing left half way', fs.readdirSync(path.resolve('fakewow')).filter((name) => name.endsWith('.tmp')), []);
+
+// The tools as the silent mode's Claude sees them: those that answer or read the game, or
+// start and stop the silent mode, refused; the web turned off by the player, not asked
+{
+  Object.assign(process.env, { CIW_SILENT_MODE: '1', CIW_WEB: 'no' });
+  const inSilent = startServer(wow);
+  for (const name of ['CIW_SILENT_MODE', 'CIW_WEB']) delete process.env[name];
+  await inSilent.request('initialize', { protocolVersion: '2025-06-18' });
+  const refusedHere = [];
+  for (const [name, args] of [['read_game', { reads: ['GetBindLocation()'] }], ['answer_to_game', { text: 'x', asked: 'y' }], ['silent_mode', { action: 'status' }], ['listen', {}]]) {
+    const res = await inSilent.call(name, args);
+    if (res.isError && res.raw.includes('Not in the silent mode')) refusedHere.push(name);
+  }
+  ok('silent mode: the tools that answer or read the game, or start and stop it, refused', refusedHere, ['read_game', 'answer_to_game', 'silent_mode', 'listen']);
+  ok('silent mode: the tools that read still answer', (await inSilent.call('lua_errors', { limit: 1 })).isError, false);
+  const noWeb = await inSilent.call('numbers', { names: ['Darkmoon Storage Box'] });
+  const aura = (await inSilent.call('import_string', { name: 'Foire', lines: [{ item: 'Darkmoon Storage Box', need: 1 }] })).data;
+  ok('the web turned off: Wowhead not searched', [noWeb.raw.includes('turned the web off'), aura.notFound.names, aura.notFound.note.includes('turned the web off'), /^\{\{string:[0-9a-f]{8}\}\}$/.test(aura.string)], [true, ['Darkmoon Storage Box'], true, true]);
+  inSilent.server.stdin.end();
+}
+
+// A folder watched again once taken away and back (the silent mode, listening)
+{
+  const { watchFolder } = await import(pathToFileURL(path.join(pluginDir, 'server/photo.mjs')));
+  const watched = path.resolve('fakewow/watched');
+  let seenChanges = 0;
+  const watching = watchFolder(watched, () => { seenChanges += 1; }, 50);
+  fs.rmSync(watched, { recursive: true });
+  const back = await waitFor(() => fs.existsSync(watched), 9000);
+  await new Promise((r) => setTimeout(r, 200));
+  const before = seenChanges;
+  fs.writeFileSync(path.join(watched, 'a.png'), 'x');
+  ok('a folder taken away: watched again', [back, await waitFor(() => seenChanges > before, 3000)], [true, true]);
+  watching.close();
+  fs.rmSync(watched, { recursive: true, force: true });
+}
 
 // A reload after the photo: the snapshot is newer, the photo goes
 const sv = path.join(wow, 'WTF/Account/TEST/SavedVariables/claude-in-wow.lua');

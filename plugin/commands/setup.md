@@ -33,7 +33,7 @@ Then the player's claude-in-wow folder, so that every conversation opened in it 
    This folder is the player's World of Warcraft corner: every conversation here is about their game, as a player.
 
    - Use the `wow-mcp` tools and the `wow` skill for any question about the character, quests, items, gold, addons or Lua errors.
-   - When the present matters (bags, position, quest progress) and the snapshot is old, ask for a photo: `/claude photo` in the game's chat (no /reload needed, not in combat).
+   - When the present matters (bags, position, quest progress), the tools take a photo of the game themselves when they can; ask the player for one (`/claude photo` in the game's chat, or the photo button of the Claude window; no /reload needed, not in combat) only when their `photo` field says none could be taken.
    - A message starting with `[claude-in-wow <version>]` was pasted from the game: follow the skill's "Questions pasted from the game".
    - Answer in the player's language, short, with names as the game writes them.
    - Never change the game's files while the game runs, and never help automate gameplay.

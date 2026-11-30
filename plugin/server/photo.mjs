@@ -24,17 +24,17 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 export const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-export const GLYPH_COLUMNS = 3;
-export const GLYPH_ROWS = 2;
+const GLYPH_COLUMNS = 3;
+const GLYPH_ROWS = 2;
 // A glyph's shape in dots (a pixel at the size the addon draws, 8): the bar,
 // the gap under it, a cell's side. It is 9 dots wide and 8 high.
-export const DOTS = { bar: 1, gap: 1, cell: 3 };
+const DOTS = { bar: 1, gap: 1, cell: 3 };
 export const GLYPH_DOTS = { width: DOTS.cell * GLYPH_COLUMNS, height: DOTS.bar + DOTS.gap + DOTS.cell * GLYPH_ROWS };
-export const HEADER_BYTES = 72;
-export const MAGIC = 'CIW1';
+const HEADER_BYTES = 72;
+const MAGIC = 'CIW1';
 
 // The cells lit for a value 0..63: [column, row] pairs.
-export function glyphCells(value) {
+function glyphCells(value) {
   const cells = [];
   for (let k = 0; k < GLYPH_COLUMNS * GLYPH_ROWS; k++) {
     if ((value >> (5 - k)) & 1) cells.push([k % GLYPH_COLUMNS, Math.floor(k / GLYPH_COLUMNS)]);
@@ -52,9 +52,18 @@ export function glyphRects(value) {
 
 // ---------------------------------------------------------------- PNG
 
+// The start of a zlib stream, at least `bytes` of it when there are so many: a growing
+// part of the data is inflated, the rest is not read.
+function inflateStart(data, bytes) {
+  for (let size = 64 * 1024; ; size *= 4) {
+    const raw = zlib.inflateSync(data.subarray(0, size), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
+    if (raw.length >= bytes || size >= data.length) return raw;
+  }
+}
+
 // A PNG file as { width, height, channels, pixels } (8 bits a channel, not
-// interlaced: what the game writes).
-export function decodePng(buffer) {
+// interlaced: what the game writes); only its first rows when rows is given.
+export function decodePng(buffer, rows = Infinity) {
   if (buffer.length < 33 || buffer.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG file');
   let pos = 8, header = null;
   const data = [];
@@ -71,9 +80,9 @@ export function decodePng(buffer) {
   const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[header?.color];
   if (!header || header.depth !== 8 || header.interlace !== 0 || !channels) throw new Error('unsupported PNG');
 
-  const { width, height } = header;
-  const raw = zlib.inflateSync(Buffer.concat(data));
+  const width = header.width, height = Math.min(header.height, rows);
   const stride = width * channels;
+  const raw = height < header.height ? inflateStart(Buffer.concat(data), height * (stride + 1)) : zlib.inflateSync(Buffer.concat(data));
   if (raw.length < height * (stride + 1)) throw new Error('PNG cut short');
   const pixels = Buffer.alloc(height * stride);
   for (let y = 0; y < height; y++) {
@@ -209,14 +218,22 @@ export function adler32(bytes) {
   return b * 65536 + a;
 }
 
+// The header of a picture that starts with one of the addon's: { layout, fields }, or null.
+function headerOf(image) {
+  const layout = findLayout(image, litTest(image));
+  if (!layout) return null;
+  const fields = fromValues(readGlyphs(layout, layout.top, HEADER_GLYPHS), HEADER_BYTES).toString('latin1').trim().split(/ +/);
+  return fields[0] === MAGIC && fields.length >= 10 ? { layout, fields } : null;
+}
+
+// The rows a header can be in: findLayout looks at the first 200, a glyph is at most 64 high.
+const HEADER_ROWS = 264;
+
 // One page of a photo from a decoded picture: { id, page, pages, encoding,
 // chunk }, or null when the picture is not a photo (or a damaged one).
 export function readPage(image) {
-  const layout = findLayout(image, litTest(image));
+  const { layout, fields } = headerOf(image) || {};
   if (!layout) return null;
-  const headerText = fromValues(readGlyphs(layout, layout.top, HEADER_GLYPHS), HEADER_BYTES).toString('latin1').trim();
-  const fields = headerText.split(/ +/);
-  if (fields[0] !== MAGIC || fields.length < 10) return null;
   const [id, page, pages, perRow, rows, length, sum, rowPitch] = fields.slice(1, 9).map(Number);
   const encoding = fields[9];
   if (![id, page, pages, perRow, rows, length, sum, rowPitch].every(Number.isFinite) || perRow <= 0 || rowPitch <= 0) return null;
@@ -242,29 +259,48 @@ function photoData(chunks, encoding) {
 // ---------------------------------------------------------------- the newest photo
 
 const MAX_AGE_MS = 7 * 24 * 3600e3;
-const pageCache = new Map(); // file -> { mtimeMs, size, page }
+const pictures = new Map(); // file -> { mtimeMs, size, page, ours }: what was read of it
+
+function cachedOf(file, stat) {
+  const cached = pictures.get(file);
+  return cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size ? cached : null;
+}
 
 function pageOf(file, stat) {
-  const cached = pageCache.get(file);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.page;
+  const cached = cachedOf(file, stat);
+  if (cached && 'page' in cached) return cached.page;
   let page = null;
   try { page = readPage(decodePng(fs.readFileSync(file))); } catch { page = null; }
-  pageCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, page });
+  pictures.set(file, { ...cached, mtimeMs: stat.mtimeMs, size: stat.size, page, ours: cached?.ours || Boolean(page) });
   return page;
 }
 
-// True for a screenshot known to be a photo (to leave out of the player's own).
+// Whether a PNG starts with the addon's header (its first rows alone are decoded).
+function isOurs(file, stat) {
+  const cached = cachedOf(file, stat);
+  if (cached?.ours !== undefined) return cached.ours;
+  let ours = false;
+  try { ours = Boolean(headerOf(decodePng(fs.readFileSync(file), HEADER_ROWS))); } catch { ours = false; }
+  pictures.set(file, { ...cached, mtimeMs: stat.mtimeMs, size: stat.size, ours });
+  return ours;
+}
+
+// True for a screenshot that is one of the addon's photos (to leave out of the player's own).
 export function isPhotoFile(file) {
-  return Boolean(pageCache.get(file)?.page);
+  if (!/\.png$/i.test(file)) return false;
+  let stat;
+  try { stat = fs.statSync(file); } catch { return false; }
+  return isOurs(file, stat);
 }
 
 function remove(file) {
-  try { fs.unlinkSync(file); pageCache.delete(file); } catch { /* still being written, or gone */ }
+  try { fs.unlinkSync(file); pictures.delete(file); } catch { /* still being written, or gone */ }
 }
 
 // Every photo in the Screenshots folder, its pages gathered: { photo (null
 // while a page is missing, or when unreadable), files, mtimeMs, complete }.
-function photosIn(screenshotsDir) {
+// old: where to put the PNGs too old to be read ({ file, stat }).
+function photosIn(screenshotsDir, old = null) {
   let names;
   try { names = fs.readdirSync(screenshotsDir); } catch { return []; }
   const now = Date.now();
@@ -274,7 +310,10 @@ function photosIn(screenshotsDir) {
     const file = path.join(screenshotsDir, name);
     let stat;
     try { stat = fs.statSync(file); } catch { continue; }
-    if (now - stat.mtimeMs > MAX_AGE_MS) continue;
+    if (now - stat.mtimeMs > MAX_AGE_MS) {
+      if (old) old.push({ file, stat });
+      continue;
+    }
     const page = pageOf(file, stat);
     if (!page) continue;
     const group = groups.get(page.id) || { pages: new Map(), count: page.pages, encoding: page.encoding, mtimeMs: 0, chunks: new Map() };
@@ -300,32 +339,38 @@ function photosIn(screenshotsDir) {
   });
 }
 
-// A question just sent may not be answered yet: its photo stays a while.
+// A question just sent may not be answered yet: its photo stays a while. One carrying what
+// the game read, or the places it set apart, stays a moment, for what waits for it.
 const KEEP_QUESTION_MS = 15 * 60e3;
+const KEEP_TOLD_MS = 2 * 60e3;
 
-function keepForQuestion(photo, now) {
-  return Boolean(photo && isQuestion(photo.question) && now - photo.savedAt * 1000 < KEEP_QUESTION_MS);
+function kept(photo, now) {
+  if (!photo) return false;
+  const age = now - photo.savedAt * 1000;
+  return isQuestion(photo.question) && age < KEEP_QUESTION_MS || Boolean(photo.reads || photo.ask || photo.spare) && age < KEEP_TOLD_MS;
 }
 
 // The newest whole photo in the Screenshots folder, newer than the snapshot
 // time snapshotAt(key) gives: { key, savedAt, character, errors, question,
 // files }. Photos it replaces are deleted: they are the addon's, not the
-// player's (a question's photo stays a while, its answer may be due).
+// player's (a question's photo stays a while, its answer may be due); and the
+// addon's pages too old to be read, by their header.
 export function newestPhoto(screenshotsDir, snapshotAt) {
   const now = Date.now();
   // Whole photos still newer than their character's snapshot; the others
   // go, but for pages of one still being taken (the next page comes a
   // second later).
-  const photos = [];
-  for (const { photo, files, mtimeMs, complete } of photosIn(screenshotsDir)) {
+  const photos = [], old = [];
+  for (const { photo, files, mtimeMs, complete } of photosIn(screenshotsDir, old)) {
     if (!complete && now - mtimeMs < 60e3) continue;
     if (photo && photo.savedAt > (snapshotAt(photo.key) || 0)) photos.push({ ...photo, files });
-    else if (!keepForQuestion(photo, now)) files.forEach(remove);
+    else if (!kept(photo, now)) files.forEach(remove);
   }
+  for (const { file, stat } of old) if (isOurs(file, stat)) remove(file);
 
   // the newest; older ones are replaced
   photos.sort((a, b) => b.savedAt - a.savedAt);
-  photos.slice(1).forEach((photo) => { if (!keepForQuestion(photo, now)) photo.files.forEach(remove); });
+  photos.slice(1).forEach((photo) => { if (!kept(photo, now)) photo.files.forEach(remove); });
   return photos[0] || null;
 }
 
@@ -354,10 +399,81 @@ export function newestQuestion(screenshotsDir, after, takes = () => true) {
   return questionsAfter(screenshotsDir, after).filter(({ question }) => takes(question)).pop()?.photo || null;
 }
 
-// What the newest photo says of the places set apart in the game for what is said outside
-// it ({ at, list: [{ signal, slot }] }), or null. Reads only.
-export function newestSpare(screenshotsDir) {
-  return photosIn(screenshotsDir).map(({ photo }) => photo?.spare).filter((spare) => Number.isFinite(spare?.at)).sort((a, b) => b.at - a.at)[0] || null;
+// The newest of what the photos carry: pick(photo) gives a value, a list of them or
+// nothing; the newest by its field at (a time, or a number to find). Null without one.
+// Reads only. Such as the places set apart in the game for what is said outside it
+// (spare: { at, list: [{ signal, slot }] }), the signal set apart to be asked for a
+// photo (ask: { signal, from }), or what the game read for a read_game asking
+// (reads: [{ id, read } or { id, refused }]).
+export function newestOf(screenshotsDir, pick, at) {
+  return photosIn(screenshotsDir).flatMap(({ photo }) => (photo ? [pick(photo)].flat() : []))
+    .filter((value) => Number.isFinite(value?.[at])).sort((a, b) => b[at] - a[at])[0] || null;
+}
+
+// ---------------------------------------------------------------- waiting for photos
+
+const QUIET_MS = 1500;        // a photo is read once the folder has been quiet this long (a PNG takes a while to write)
+export const ONE_PAGE_MS = 300; // as long for a photo of one page, waited for (what the game read, the game now)
+const AGAIN_MS = 5000;       // a folder no longer watched (taken away) is watched again after this
+const SAFETY_MS = 5000;       // and what is waited for looked at anyway this often
+
+// Watches a folder (made when missing): changed() once it has been quiet a moment after a
+// change. Watched again when the watch fails (the folder taken away, then back). { close }.
+export function watchFolder(dir, changed, quietMs = QUIET_MS) {
+  let watcher = null, quiet = null, again = null, closed = false;
+  const lost = () => {
+    try { watcher?.close(); } catch { /* gone */ }
+    watcher = null;
+    clearTimeout(again);
+    if (!closed) again = setTimeout(() => { follow(); if (watcher) changed(); }, AGAIN_MS);
+  };
+  const follow = () => {
+    if (closed) return;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      watcher = fs.watch(dir, () => {
+        if (!fs.existsSync(dir)) return lost(); // taken away: some systems say nothing more
+        clearTimeout(quiet);
+        quiet = setTimeout(changed, quietMs);
+      });
+      watcher.on('error', lost);
+    } catch { lost(); }
+  };
+  follow();
+  return {
+    close() {
+      closed = true;
+      clearTimeout(quiet);
+      clearTimeout(again);
+      try { watcher?.close(); } catch { /* gone */ }
+    },
+  };
+}
+
+// Waits for what look() finds in a folder's photos: a promise of it, or of null after ms
+// milliseconds. Looked at once the folder is quiet after a change, and now and then anyway.
+export function waitForPhoto(dir, look, ms, quietMs = QUIET_MS) {
+  return new Promise((resolve) => {
+    let watch = null, safety = null, deadline = null, done = false;
+    const finish = (found) => {
+      if (done) return;
+      done = true;
+      clearInterval(safety);
+      clearTimeout(deadline);
+      watch?.close();
+      resolve(found || null);
+    };
+    const check = () => {
+      let found = null;
+      try { found = look(); } catch { found = null; }
+      if (found) finish(found);
+      return found;
+    };
+    if (check()) return;
+    watch = watchFolder(dir, check, quietMs);
+    safety = setInterval(check, SAFETY_MS);
+    deadline = setTimeout(() => finish(check()), ms);
+  });
 }
 
 // The saved data with the photo's character in place of the snapshot's (and
@@ -365,10 +481,13 @@ export function newestSpare(screenshotsDir) {
 export function withPhoto(db, photo) {
   const characters = { ...(db.characters || {}) };
   const old = characters[photo.key] || {};
-  characters[photo.key] = {
+  const merged = {
     ...old, ...photo.character, savedAt: photo.savedAt, fromPhoto: true, reloadSavedAt: old.savedAt,
     question: isQuestion(photo.question) && photo.question.kind !== 'update' ? photo.question : undefined,
   };
+  // what the game says is no longer there (false: no group, no marks): gone, not the snapshot's
+  for (const [part, value] of Object.entries(photo.character || {})) if (value === false) delete merged[part];
+  characters[photo.key] = merged;
   const id = (e) => `${e.character}|${e.message}`;
   const fresh = Array.isArray(photo.errors) ? photo.errors : [];
   const seen = new Set(fresh.map(id));

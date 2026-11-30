@@ -204,8 +204,10 @@ function ns.BuildSettings(parent)
     return page
 end
 
--- Shift+click on the minimap button.
-function ns.OpenOptions()
+-- The settings, on a tab when given (its category's key); also a right-click or
+-- Shift+click on the button that opens the window.
+function ns.OpenOptions(tab)
+    if tab then ns.db.settingsTab = tab end
     ns.OpenClaude("settings")
 end
 

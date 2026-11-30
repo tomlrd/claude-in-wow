@@ -134,7 +134,7 @@ function ns.MarkdownInline(text, answer)
             if ok and drawn then
                 text = drawn
             elseif not ok then
-                ns.RecordError("claude-in-wow (" .. decorator.key .. "): " .. tostring(drawn), nil, "companion")
+                ns.RecordError("claude-in-wow (" .. decorator.key .. "): " .. tostring(drawn), nil, "addon")
             end
         end
     end

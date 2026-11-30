@@ -38,20 +38,22 @@ function readToc(folder, name, suffixes) {
 
 const list = (value) => (value ? value.split(',').map((s) => s.trim()).filter(Boolean) : []);
 
-// Every addon folder with a .toc the game would read.
-export function installedAddons(wowDir, locale = 'frFR') {
+// Every addon folder with a .toc the game would read; titles and notes in the game's
+// language (locale, such as "frFR") when they have one.
+export function installedAddons(wowDir, locale) {
   const root = path.join(wowDir, 'Interface', 'AddOns');
   const suffixes = [...flavorOf(wowDir).tocs, ''];
+  const own = String(locale || '').toLowerCase();
   const out = [];
   for (const name of safeList(root)) {
-    if (/^claude-in-wow_S\d+$/.test(name)) continue; // where answers come into the game (deliver.mjs)
+    if (/^claude-in-wow_(S\d+|News)$/.test(name)) continue; // where answers and news come into the game (slots.mjs)
     const toc = readToc(path.join(root, name), name, suffixes);
     if (!toc) continue;
     const m = toc.meta;
     out.push({
       name,
-      title: plain(m[`title-${locale.toLowerCase()}`] || m.title || name),
-      notes: plain(m[`notes-${locale.toLowerCase()}`] || m.notes) || undefined,
+      title: plain((own && m[`title-${own}`]) || m.title || name),
+      notes: plain((own && m[`notes-${own}`]) || m.notes) || undefined,
       version: m.version,
       author: plain(m.author) || undefined,
       interface: m.interface,
@@ -116,9 +118,11 @@ export function enabledAddons(characterDir) {
   return enabled;
 }
 
-// The saved data files of an addon: account-wide and for the character.
+// The saved data files of an addon: account-wide and for the character. Only a file
+// name: anything else finds none.
 export function savedVariablesFiles(wowDir, addonName, character) {
   const files = [];
+  if (!addonName || /[\\/:]|^\.\.?$/.test(addonName)) return files;
   for (const account of accounts(wowDir)) {
     const accountFile = path.join(account.dir, 'SavedVariables', `${addonName}.lua`);
     if (fs.existsSync(accountFile)) files.push({ scope: 'account', account: account.account, file: accountFile });

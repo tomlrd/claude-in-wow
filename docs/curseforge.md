@@ -54,6 +54,7 @@ Paste below, in the Markdown editor. Its two pictures (the GIF, how it works) ar
 - **Buttons, one click each**: write the strat in /party, whisper, invite, show on the map. It only proposes: it plays nothing in your place, and nothing that loses something has a button.
 - **Marks on your bags**: sell, keep, bank, auction, use, quest, destroy; the reason in each item's tooltip. Nothing is sold nor moved.
 - **Auras made for you**: a list that follows your bags and quests as you play, for ForeverAuras or WeakAuras. Paste it, done.
+- **Up to date**: a photo of the game when you ask, and the web when it helps (Wowhead first), the pages it used under its answer.
 - **It tells you how it knows**: what it read, why, what it is not sure of.
 - **You see what it uses**: your plan's limits, or the cost with an API key, and the addon's own part.
 - **Three looks**: Claude's, the game's own, or a flat modern one.
@@ -80,11 +81,13 @@ No Claude window needs to be open: a hidden program waits for your questions (th
 4. Type `/wow-mcp:setup`: it checks everything, offers to install Node.js when it is missing, and starts the answers.
 5. Quit the game and start it again, once. A click on the spark on the minimap opens the window.
 
+**Updates.** The silent mode looks for new versions once a day and the addon tells you (settings, Updates): it updates the plugin by itself, or at your click. Without the silent mode, have Claude Code do it: `/plugin`, **Marketplaces** tab, `claude-in-wow`, turn on its auto-update (or type `claude plugin update wow-mcp@claude-in-wow` in a terminal). The addon updates through CurseForge.
+
 It works on Windows; on macOS it should, tell us how it goes.
 
 ### What is read, and where it goes
 
-Read in the game: your character, quests, bags, the places and people around, your addons' list and Lua errors, and what a question needs. **Never**: whispers, Battle.net, officers' chat and notes, your account's settings. Your question goes to the plugin in a screenshot that only holds that data, read on your computer and deleted once another replaces it; Claude then gets the question and what it needs of it. Besides that, only the web is asked: the searches Claude makes, and the names of items, quests or creatures in an answer, looked up to make them links (never those of players). You may turn both off.
+Read in the game: your character, quests, bags, the places and people around, your addons' list and Lua errors, and what a question needs. **Never**: whispers, Battle.net, officers' chat and notes, your account's settings. Your question goes to the plugin in a screenshot that only holds that data, read on your computer and deleted once another replaces it; Claude then gets the question and what it needs of it. While a Claude session you see answers the game, it may also take such a photo, or read in the game what it tells besides (guild, talents, reputations... never the chat), without a click: the setting "Do not read more than the photo" turns those readings off. In the silent mode, Claude only gets tools that read, as files only the game's folder and the one it works in, and once players' chat or your addons' data may be in its session, only the web sites of a list (unless you open the whole web, a setting). Besides that, only the web is asked: the searches Claude makes, and the names of items, quests or creatures in an answer, looked up to make them links (never those of players). You may turn both off.
 
 ### Bugs, ideas, translations
 

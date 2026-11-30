@@ -1,5 +1,35 @@
 # Changes
 
+## 1.0.2
+
+- When you ask, Claude takes a photo of the game: its answer rests on what is true now.
+- Claude reads in the game what it needs (the recipes you know, for example) instead of guessing.
+- A camera button in the title bar: a photo of the game for Claude, with no /reload (settings, Window).
+- Claude searches the web more readily, Wowhead first; the pages it used show under its answer, a click gives their address (settings, Answers).
+- The addon's and the plugin's versions by the title, lit when a new one is out; the Updates tab says how to get each and gives its page to copy.
+- A dot on the button that opens the window while a question waits, as on the tabs.
+- A button to delete each question and answer, if you want it (settings, Conversation).
+- With a Claude session you see, the window shows its model and effort.
+- A setting opens the whole web to the silent mode (settings, Claude).
+- The icon is now Claude's spark alone.
+
+Fixed:
+
+- The silent mode can only read, and only your game's folder.
+- Once the chat or your addons' data are read, Claude only opens known game sites; your character's name is never put in a web search.
+- With the web turned off, nothing looks on Wowhead any more.
+- After you leave the session you see, an answer is no longer said to be shown in the game when it is not.
+- A deleted question no longer gets its old answer back.
+- The trash button under an answer is no longer covered by the model's line.
+- A photo no longer keeps your old group nor old bag marks; in combat, it is taken once the combat is over; old photos are deleted.
+- Your own pin on the map is no longer erased at login.
+- In Classic, the keyring no longer counts in your bags' free space.
+- Group members from another realm are recognized.
+- After a patch of the game, answers keep coming into the game by themselves.
+- The plugin no longer stops when the Screenshots folder disappears or on a bad line, and no longer assumes French and WoW Forever.
+- The silent mode's help is up to date, and the Legacy skin's name is translated.
+- A suggested question ending with a number no longer loses its last digit.
+
 ## 1.0.1
 
 - The button that opens the window can go anywhere on the screen, in the look of your skin (settings, Window).

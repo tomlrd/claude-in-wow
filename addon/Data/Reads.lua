@@ -11,8 +11,8 @@
 
 local addonName, ns = ...
 
-local format, gsub, ipairs, lower, match, pairs, pcall, select, sub, tonumber, tostring, type =
-    string.format, string.gsub, ipairs, string.lower, string.match, pairs, pcall, select, string.sub, tonumber, tostring, type
+local gsub, ipairs, lower, match, pairs, pcall, select, sub, tonumber, tostring, type =
+    string.gsub, ipairs, string.lower, string.match, pairs, pcall, select, string.sub, tonumber, tostring, type
 local gmatch, unpack = string.gmatch, unpack or table.unpack
 
 local MAX_CALLS = 400   -- in one asking

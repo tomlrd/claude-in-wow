@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from './home.mjs';
+import { writeWhole } from './util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -20,7 +21,7 @@ export function readState() {
 }
 
 export function writeState(state) {
-  fs.writeFileSync(silentFiles().state, JSON.stringify(state, null, 1));
+  writeWhole(silentFiles().state, JSON.stringify(state, null, 1));
 }
 
 function alive(pid) {

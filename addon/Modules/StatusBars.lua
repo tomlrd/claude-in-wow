@@ -7,19 +7,15 @@
 
 local addonName, ns = ...
 
-local date, floor, format, ipairs, pairs, pcall, sort, tostring =
-    date, math.floor, string.format, ipairs, pairs, pcall, table.sort, tostring
+local date, floor, format, ipairs, pairs, sort, tostring =
+    date, math.floor, string.format, ipairs, pairs, table.sort, tostring
 local L, T = ns.L, ns.Theme
 
 local HEIGHT = 18
 local GOLD = "|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:1:0|t"
 local DOT = "  \194\183  "
 
-local function Try(fn, ...)
-    if not fn then return nil end
-    local ok, first, second = pcall(fn, ...)
-    if ok then return first, second end
-end
+local Try = ns.Try
 
 ----------------------------------------------------------------------
 -- The character and the account
@@ -59,24 +55,6 @@ local function Total(list)
     return total
 end
 
-local function FreeSlots()
-    local free = 0
-    for bag = 0, 5 do free = free + (Try(C_Container and C_Container.GetContainerNumFreeSlots, bag) or 0) end
-    return free
-end
-
-local function Quests()
-    local count, ready = 0, 0
-    for index = 1, Try(ns.Game.QuestLines) or 0 do
-        local info = Try(ns.Game.QuestLine, index)
-        if info and not info.isHeader and not info.isHidden then
-            count = count + 1
-            if Try(ns.Game.QuestComplete, info.questID) then ready = ready + 1 end
-        end
-    end
-    return count, ready
-end
-
 local function CharacterBar(bar)
     local _, file = UnitClass("player")
     local zone = GetRealZoneText and GetRealZoneText() or GetZoneText()
@@ -95,8 +73,8 @@ local function CharacterTip()
     if xp and most and most > 0 then Line(L.BAR_XP, format(L.BAR_XP_VALUE, floor(xp / most * 100))) end
     local rested = ns.Clean(GetXPExhaustion and GetXPExhaustion())
     if rested and most and most > 0 then Line(L.BAR_RESTED, format(L.BAR_XP_VALUE, floor(rested / most * 100))) end
-    Line(L.BAR_BAGS, tostring(FreeSlots()))
-    local count, ready = Quests()
+    Line(L.BAR_BAGS, tostring(ns.FreeBagSlots()))
+    local count, ready = ns.QuestCounts()
     Line(L.BAR_QUESTS, format(L.BAR_QUESTS_VALUE, count, ready))
     local server, layer, outside = ns.World()
     if server then Line(L.BAR_SERVER_NAME, server) end
@@ -198,10 +176,7 @@ local BARS = {
         GameTooltip:AddLine(L.ROUTE_BAR_TIP, 0.6, 0.6, 0.6, true)
     end, click = function(self) if ns.RouteActive() then ns.ToggleMenu(self, ns.RouteMenu(), true) end end },
     { key = "barCharacter", fill = CharacterBar, tip = CharacterTip },
-    { key = "barSession", fill = SessionBar, tip = SessionTip, click = function()
-        ns.db.settingsTab = "usage"
-        ns.OpenClaude("settings")
-    end },
+    { key = "barSession", fill = SessionBar, tip = SessionTip, click = function() ns.OpenOptions("usage") end },
 }
 local bars -- the frames, once the window is built
 

@@ -16,7 +16,10 @@ local function ok(name, got, want)
 end
 
 -- Lua 5.x compatibility with the game's globals
-strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+strtrim = function(s, chars) -- as the game's: chars, when given (a number too), in place of the spaces
+    local set = chars and "[" .. tostring(chars):gsub("[%^%]%-%%]", "%%%0") .. "]" or "%s"
+    return (s:gsub("^" .. set .. "+", ""):gsub(set .. "+$", ""))
+end
 date, time = os.date, os.time
 local clock = 100
 GetTime = function() return clock end
@@ -54,6 +57,7 @@ local function FontString()
         self.text = text
     end
     function fs:SetPoint(_, _, _, x, y) self.x, self.y = x, y end
+    function fs:SetTextColor(...) self.color = { ... } end
     function fs:Show() self.shown = true end
     function fs:Hide() self.shown = false end
     function fs:SetShown(shown) self.shown = shown and true or false end
@@ -519,6 +523,12 @@ ok("a free question", shown:match("^[^\n]+\n([^\n]+)"), "Question: Où rendre la
 ok("its bubble, the question as written", shownLabel, "Où rendre la Graine de vie ?")
 ok("without the bags", shown:find("Sacs (", 1, true), nil)
 ok("with the quests", shown:find("- 7064 [47] Pourriture et regret", 1, true) ~= nil, true)
+do -- the keyring: its keys listed, its slots not counted with the bags', by the bar as by the snapshot
+    CONTENTS[-1] = { { itemID = 5396, itemName = "Clé de Jorach", stackCount = 1, quality = 1 }, false, false }
+    local bags = ns.Collect({}, { bags = true }).bags
+    ok("the keyring: its keys listed, its slots left out", tostring(bags.items[5396] ~= nil) .. " " .. bags.free .. "/" .. bags.slots .. " " .. ns.FreeBagSlots(), "true 2/6 2")
+    CONTENTS[-1] = nil
+end
 
 -- The assistant's marks: applied from its answer pasted in the Claude window
 -- (below), shown on the bags and in tooltips, gone with their item
@@ -555,7 +565,7 @@ ok("reasons without their colon, dash or list mark", parsed[2770].reason .. " | 
     "Se vend mieux au marchand | quête déjà rendue | pour plus tard | nil")
 ok("lines not understood, the header and blanks aside", #skipped .. " " .. skipped[1], "2 n'importe quoi 12")
 ns.ApplyMarks(BLOCK)
-ok("applied: the character's marks", char.marks[2770].action .. " " .. tostring(char.marks[2770].at ~= nil), "sell true")
+ok("applied: the character's marks, without a time of their own", char.marks[2770].action .. " " .. tostring(char.marks[2770].at), "sell nil")
 ok("says how many, by action", printed[#printed - 1], "|cff4ec9b0claude-in-wow|r 4 marques posées sur vos sacs : 1 pour la banque, 1 pour l'hôtel des ventes, 1 à vendre, 1 à détruire.")
 ok("and what was not understood", printed[#printed], "|cff4ec9b0claude-in-wow|r 2 lignes non comprises, par exemple : n'importe quoi 12")
 ok("the bags redrawn at once", marked.claudeInWoWMark.texture .. " " .. tostring(marked.claudeInWoWMark.shown), "Interface\\MoneyFrame\\UI-GoldIcon true")
@@ -642,11 +652,11 @@ ok("a link with no number: its text", ns.MarkdownInline("[ici](map:abc)"), "ici"
 -- The Claude window, from the minimap button
 local minimapButton
 for _, f in ipairs(frames) do if f.name == "ClaudeInWoWMinimapButton" then minimapButton = f end end
-ok("a minimap button", tostring(minimapButton.shown) .. " " .. tostring(db.options.minimapButton) .. " " .. tostring(db.minimap.hide), "true true nil")
+ok("a minimap button", tostring(minimapButton.shown) .. " " .. tostring(db.options.minimapButton), "true true")
 ns.SetOption("minimapButton", false)
-ok("the setting hides it", tostring(db.minimap.hide) .. " " .. tostring(minimapButton.shown), "true false")
+ok("the setting hides it, and only it says so", tostring(db.minimap.hide) .. " " .. tostring(minimapButton.shown), "nil false")
 ns.SetOption("minimapButton", true)
-ok("and shows it again", tostring(db.minimap.hide) .. " " .. tostring(minimapButton.shown), "nil true")
+ok("and shows it again", tostring(minimapButton.shown), "true")
 do -- or anywhere on the screen
     ns.SetOption("openButton", "screen")
     local screenButton
@@ -961,8 +971,9 @@ local function paste(text)
 end
 paste("[claude-in-wow réponse 999]\n\nUne réponse pour une tout autre question, longue")
 ok("an answer for another question is refused", #messages() .. " " .. tostring(findText("Cette réponse est pour")), "1 Cette réponse est pour une autre question")
-paste("[claude-in-wow réponse " .. sentByPhoto.at .. " session=abcd1234 n=3 s=38 m=opus-5.5 c=71 t=107901 r=90052 p=5h:30:1795567200 l=fr]\n\nRéponse **juste**, à la bonne question")
+paste("[claude-in-wow réponse " .. sentByPhoto.at .. " session=abcd1234 n=3 s=38 m=opus-5.5 c=71 t=107901 r=90052 p=5h:30:1795567200 l=fr v=1.2.3]\n\nRéponse **juste**, à la bonne question")
 ok("the language Claude speaks, in the answer's mark", db.claudeLanguage, "fr")
+ok("the plugin's version, in the answer's mark", db.pluginVersion, "1.2.3")
 ok("the plan, in the answer's mark", db.claudePlan.windows[1].window .. " " .. db.claudePlan.windows[1].percent .. " " .. db.claudePlan.windows[1].resets, "5h 30 1795567200")
 db.claudePlan = nil
 ok("the right one is taken, its mark out of it", #messages() .. " " .. messages()[2].text .. " " .. tostring(sentByPhoto.answered), "2 Réponse **juste**, à la bonne question true")
@@ -1447,6 +1458,34 @@ ok("on again: from then on", #chatRead.lines, 0)
 db.options.ask = false
 ok("turned off: nothing read", #ns.WhatToRead("ma guilde"), 0)
 db.options.ask = true
+do -- a topic the server answers: one frame for it, however often it is asked
+    local before, got = #frames, 0
+    ns.Gather({ "lockouts" }, function() got = got + 1 end)
+    ns.Gather({ "lockouts" }, function() got = got + 1 end)
+    fire("UPDATE_INSTANCE_INFO")
+    ns.Gather({ "lockouts" }, function() got = got + 1 end)
+    fire("UPDATE_INSTANCE_INFO")
+    ok("a topic the server answers: one frame for it, each asking answered", tostring(#frames - before <= 1) .. " " .. got, "true 3")
+end
+do -- a member of the group from another realm: known by their name
+    local keptName = UnitName
+    UnitName = function(unit) if unit == "party1" then return "Vex", "Ailleurs" end return keptName(unit) end
+    fire("GROUP_ROSTER_UPDATE")
+    ok("a member from another realm: their name, not their realm as a surname", tostring(ns.FindPlayer("Vex") ~= nil) .. " " .. tostring(ns.FindPlayer("Vex Ailleurs") ~= nil), "true false")
+    UnitName = keptName
+    fire("GROUP_ROSTER_UPDATE")
+end
+ok("the blocks this addon shows, told to the plugin", table.concat(select(3, ns.QuestionChoices()).blocks, " "), "route why sources")
+ok("a text typed: its doubled | made one, trimmed", ns.Theme.EditText("  Où ||cffff ? 60  "), "Où |cffff ? 60")
+ok("a question proposed: its last figures kept", ns.ButtonsBlock("Oui.\n\n```\n[claude-in-wow] questions\n- Où aller au niveau 21\n```")[1].label, "Où aller au niveau 21")
+do -- an error of the addon's own: said so; no moment of the session kept with it
+    ns.AddCollector("testBroken", function() error("boom") end)
+    ns.Collect({}, { testBroken = true })
+    table.remove(ns.collectors)
+    local entry = db.errors[1]
+    ok("an error of the addon's own, said so", entry.kind .. " " .. tostring(entry.message:find("testBroken", 1, true) ~= nil) .. " " .. tostring(entry.seenAt), "addon true nil")
+    table.remove(db.errors, 1)
+end
 
 -- the readings: any function of the game that only reads, and nothing else
 local acted = {}
@@ -1593,9 +1632,9 @@ do -- what is done is undone by the same button, each says what it is
     C_Map.SetUserWaypoint = function(point) pin = point return true end
     local function at() return pin and string.format("%d:%.1f", pin.uiMapID, pin.position.x * 100) or "none" end
     ns.ClickButton(message, 4, list[4])
-    ok("a pin, the player's own kept aside", at() .. " " .. tostring(ns.ButtonUndoes(list[4], message.done[4])), "1425:84.5 true")
+    ok("a pin, the player's own kept aside", at() .. " " .. tostring(ns.ButtonUndoes(list[4], message.done[4])) .. " " .. tostring(char.pinned), "1425:84.5 true true")
     ns.ClickButton(message, 4, list[4])
-    ok("undone: the player's pin is back", at(), "1411:50.0")
+    ok("undone: the player's pin is back, and no longer taken away at login", at() .. " " .. tostring(char.pinned), "1411:50.0 nil")
     ns.ClickButton(message, 4, list[4])
     local started = ns.startedAt
     ns.startedAt = started + 1
@@ -1660,7 +1699,7 @@ do -- what is done is undone by the same button, each says what it is
     ns.RouteMove(1)
     far = { 0.69, 0.735 }
     fire("PLAYER_STOPPED_MOVING")
-    ok("the last one: arrived, the player's pin back", alerts[#alerts] .. " " .. at() .. " " .. tostring(ns.RouteActive()), "Vous êtes arrivé : Scholomance 1411:50.0 false")
+    ok("the last one: arrived, the player's pin back", alerts[#alerts] .. " " .. at() .. " " .. tostring(ns.RouteActive()) .. " " .. tostring(char.pinned), "Vous êtes arrivé : Scholomance 1411:50.0 false nil")
     ns.ClickButton(there, 1, buttons[1])
     ns.ClickButton(there, 1, buttons[1])
     ok("stopped by the same button", tostring(ns.RouteActive()) .. " " .. at(), "false 1411:50.0")
@@ -1699,16 +1738,76 @@ do -- what is done is undone by the same button, each says what it is
         go(1413, 80, 80)
         ok("crossing a zone for the step in it does not skip that step", step(), "1/4")
         ns.StopRoute()
+        ns.StartRoute("zones", "", ns.ParseRoute("1413 | a\n- | b"))
+        ok("a route with no pin to place: none noted as ours", tostring(char.pinned), "nil")
+        ns.StopRoute()
         C_Map.GetBestMapForUnit = function() return 1422 end
         C_Map.GetPlayerMapPosition = function() return { x = far[1], y = far[2], GetXY = function() return far[1], far[2] end } end
     end
     ns.SetOption("why", false)
     ok("how it was found: turned off, still out of the text", tostring(select(3, ns.ButtonsBlock(answer))) .. " " .. select(2, ns.ButtonsBlock(answer)):sub(1, 8), "nil Par là.")
     ns.SetOption("why", true)
+    do -- the web pages an answer rests on: badges under it, a click gives the address to copy
+        local sourced = "Le bandage.\n\n```\n[claude-in-wow] sources\nWowhead, Bandage | https://www.wowhead.com/classic/fr/item=14529\n| https://warcraft.wiki.gg/wiki/First_Aid\npas une adresse | ftp://x\n```"
+        local _, text, _, sources = ns.ButtonsBlock(sourced)
+        ok("sources: out of the text, each a badge, its site when it has no name", text .. " / " .. #sources .. " " .. sources[1].label .. " " .. sources[2].label .. " " .. sources[2].url, "Le bandage. / 2 Wowhead, Bandage warcraft.wiki.gg https://warcraft.wiki.gg/wiki/First_Aid")
+        ns.SetOption("sources", false)
+        ok("sources turned off: no badges, still out of the text", tostring(select(4, ns.ButtonsBlock(sourced))) .. " " .. select(2, ns.ButtonsBlock(sourced)), "nil Le bandage.")
+        ns.SetOption("sources", true)
+    end
     ok("a pin for nothing that is known: none", #ns.ParseRoute("- | a\nx | b\n1425:1:1 | " .. ("c"):rep(5) .. "\n" .. ("- | d\n"):rep(20)), 12)
     -- in the conversation, folded
     local asked = ask("Par où ?")
     paste("[claude-in-wow réponse " .. asked.at .. "]\n\n" .. answer)
+    do -- a button by each question and answer takes it out of the conversation
+        ns.OpenClaude()
+        local function deleteOf(message)
+            for _, f in ipairs(frames) do if f.tooltip == "Le supprimer de la conversation" and f.shown and f.message == message then return f end end
+        end
+        local list = messages()
+        local question, answered, before = list[#list - 1], list[#list], #list
+        ok("a delete button by the question and by the answer", tostring(deleteOf(question) ~= nil and deleteOf(answered) ~= nil), "true")
+        deleteOf(question).scripts.OnClick(deleteOf(question))
+        ok("clicked: taken out of the conversation, the rest stays", tostring(messages()[#messages()] == answered and #messages() == before - 1), "true")
+        table.insert(messages(), #messages(), question)
+        ok("a question taken out: its answer no longer wanted", tostring(char.chat.done[#char.chat.done]), tostring(question.at))
+        db.options.sendByPhoto = false
+        ns.ShowCopy("[claude-in-wow] free\nÀ copier ?", "À copier ?")
+        local copied = messages()[#messages()]
+        ok("a question shown to copy", copied.text .. " " .. tostring(stripBox.focused), "À copier ? true")
+        deleteOf(copied).scripts.OnClick(deleteOf(copied))
+        ok("taken out: no longer shown to copy", tostring(stripBox.focused) .. " " .. tostring(messages()[#messages()] == answered), "false true")
+        db.options.sendByPhoto = true
+        ns.SetOption("deleteButtons", false)
+        ok("turned off: no button", tostring(deleteOf(answered) == nil), "true")
+        ns.SetOption("deleteButtons", true)
+    end
+    do -- the line under an answer stays clear of its delete button, clicked over it
+        local answer = messages()[#messages()]
+        answer.model = "opus-5.5"
+        ns.RenderClaude()
+        local widget
+        for _, f in ipairs(frames) do if rawget(f, "took") and rawget(f, "delete") and f.delete.message == answer and f.shown then widget = f end end
+        function widget.took:SetWidth(width) self.width = width end
+        ns.RenderClaude()
+        local with = widget.took.width
+        ns.SetOption("deleteButtons", false)
+        local without = widget.took.width
+        ns.SetOption("deleteButtons", true)
+        answer.model = nil
+        ok("the line under an answer: clear of the delete button, under it", tostring(with < without) .. " " .. tostring(widget.delete:GetFrameLevel() > widget.tookOver:GetFrameLevel()), "true true")
+    end
+    do -- over eight conversations, the oldest goes, its answers no longer wanted
+        local chat = char.chat
+        local keptTabs, keptCurrent, keptDone = chat.tabs, chat.current, chat.done
+        chat.tabs, chat.done = {}, {}
+        for index = 1, 8 do chat.tabs[index] = { messages = { { role = "you", text = "Q" .. index, at = time() - 100 + index, state = "sent", answered = true } } } end
+        chat.current = 8
+        plusTab.scripts.OnClick(plusTab)
+        ok("a ninth conversation: the oldest goes, its answers no longer wanted", #chat.tabs .. " " .. chat.tabs[1].messages[1].text .. " " .. tostring(chat.done[1] == time() - 99), "8 Q2 true")
+        chat.tabs, chat.current, chat.done = keptTabs, keptCurrent, keptDone
+        ns.RenderClaude()
+    end
     local shown
     for _, f in ipairs(frames) do if f.why and f.whyText and f.why.message == messages()[2] then shown = f end end
     ok("how it was found: folded", tostring(shown.why.shown) .. " " .. shown.why.label.text .. " " .. tostring(shown.whyText.shown), "true Comment Claude a trouvé false")
@@ -1981,7 +2080,7 @@ ok("a switch shows the setting", minimapSwitch.checked, true)
 local settingsOn = {}
 for key, row in pairs(settingRows) do if row.switch and row.switch.checked then settingsOn[#settingsOn + 1] = key end end
 table.sort(settingsOn)
-ok("every module and setting on by default, but the sound at the start", table.concat(settingsOn, " "), "answerNote arrive barCharacter barSession chips compactPhoto gameLinks linkClick minimapButton parallel places placesIcon placesPin players playersClass playersLevel renew saidInGame select sendByPhoto shortcutsEdit soundReady why")
+ok("every module and setting on by default, but the sound at the start", table.concat(settingsOn, " "), "answerNote arrive barCharacter barSession chips compactPhoto deleteButtons gameLinks linkClick minimapButton parallel photoButton places placesIcon placesPin players playersClass playersLevel renew saidInGame select sendByPhoto shortcutsEdit soundReady sources why")
 -- the usage
 ok("short figures", table.concat({ ns.ShortNumber(950), ns.ShortNumber(1000), ns.ShortNumber(52499), ns.ShortNumber(999400), ns.ShortNumber(999600), ns.ShortNumber(1240000) }, " | "), "950 | 1 k | 52 k | 999 k | 1 M | 1,2 M")
 do
@@ -2161,7 +2260,7 @@ do -- who answers: the silent mode, or a session the player sees
     C_AddOns.IsAddOnLoadable = function() return true end
     C_AddOns.LoadAddOn = function(name) loadedSlots[name] = true ClaudeInWoWInbox = texts[name] return true end
     TestPhotos = { kept = ns.TakePhoto, count = 0 } -- a global: the main chunk has no locals left
-    ns.TakePhoto = function(question) if question == nil then TestPhotos.count = TestPhotos.count + 1 end return true end
+    ns.TakePhoto = function(question, _, note) if question == nil then TestPhotos.count, TestPhotos.note = TestPhotos.count + 1, note end return true end
     ok("the silent mode answers at first", db.options.answerBy .. " " .. tostring(ns.BySession()) .. " " .. tostring(select(3, ns.QuestionChoices()).by) .. " " .. tostring(ns.SpareChannels()), "silent false silent nil")
     ns.SetOption("answerBy", "session")
     local spare = ns.SpareChannels()
@@ -2196,8 +2295,14 @@ do -- who answers: the silent mode, or a session the player sees
     local before = #messages()
     paste(texts[("claude-in-wow_S%03d"):format(first.slot)])
     ok("pasted once more: not taken twice", #messages() - before, 0)
-    paste("[claude-in-wow dit 1795600050]\n\nEt ensuite ?\n\n[claude-in-wow réponse 1795600050]\n\nAu sud.")
-    ok("pasted, when it could not come by itself", messages()[#messages()].text, "Au sud.")
+    local defaultModel = db.claudeDefaultModel
+    paste("[claude-in-wow dit 1795600050]\n\nEt ensuite ?\n\n[claude-in-wow réponse 1795600050 m=opus-5.5 e=high]\n\nAu sud.")
+    local said = messages()[#messages()]
+    ok("pasted, when it could not come by itself", said.text, "Au sud.")
+    ok("with the session's model and effort, under it and by the button that sends", table.concat({ said.model, said.effort, db.sessionModel.model, db.sessionModel.effort, tostring(db.claudeDefaultModel == defaultModel) }, " "), "opus-5.5 high opus-5.5 high true")
+    ok("those of the session: shown by the button that sends", tostring(findText("Opus 5.5") ~= nil and findText("Élevé") ~= nil), "true")
+    db.options.model, db.options.effort = "sonnet", "medium"
+    ok("a question to the session does not say the silent mode's model", tostring(select(1, ns.QuestionChoices()) == nil and select(2, ns.QuestionChoices()) == nil), "true")
     local third = db.spare.list[2]
     on = { [("%03d"):format(third.signal)] = true }
     texts[("claude-in-wow_S%03d"):format(third.slot)] = "[claude-in-wow dit 1795600100]\n\nEt là ?\n\n[claude-in-wow réponse 1795600100]\n\nOui."
@@ -2223,6 +2328,57 @@ do -- who answers: the silent mode, or a session the player sees
     ns.ResumeAnswers()
     timers[#timers]() -- once the world shows
     ok("at login with a session and no place: told in a photo", #db.spare.list .. " " .. TestPhotos.count, "5 1")
+    do
+        -- the plugin asks for the game as it is now: a signal of its own, heard, a photo (once out of combat)
+        local asked = db.photoAsk
+        ok("a signal set apart to ask for a photo, with no slot", tostring(asked ~= nil and asked.signal ~= nil and asked.slot == nil), "true")
+        asked.from = time() - 60
+        TestPhotos.count, TestPhotos.note = 0, nil
+        inCombat = true
+        on = { [("%03d"):format(asked.signal)] = true }
+        tick()
+        on = {}
+        ok("asked in combat: not yet", TestPhotos.count .. " " .. tostring(db.photoAsk == nil), "0 true")
+        inCombat = false
+        fire("PLAYER_REGEN_ENABLED")
+        ok("out of combat: taken, the chat says what for", TestPhotos.count .. " " .. tostring(TestPhotos.note), "1 Photo prise pour Claude : il voit le jeu tel qu'il est.")
+        ns.PhotoSignal()
+        ok("the next one set apart, told in that photo", tostring(db.photoAsk ~= nil and db.photoAsk ~= asked and db.photoAsk.signal ~= asked.signal), "true")
+        local following = db.photoAsk
+        on = { [("%03d"):format(following.signal)] = true }
+        tick()
+        on = {}
+        ok("heard as soon as set apart: left by an earlier one, another instead", TestPhotos.count .. " " .. tostring(db.photoAsk ~= nil and db.photoAsk ~= following), "1 true")
+        db.photoAsk = nil
+        ns.ResumeAnswers()
+        ok("at login without one: not before the world shows", tostring(db.photoAsk ~= nil), "false")
+        timers[#timers]()
+        ok("at login without one: told in a photo", tostring(db.photoAsk ~= nil) .. " " .. TestPhotos.count, "true 2")
+        -- the plugin asks the game to read something for Claude: read at once, sent in a photo
+        TestPhotos.count = 0
+        ok("a reading asked by the plugin: taken", tostring(ns.ReadAsked("[claude-in-wow lis 1795990000123]\ntopics nonsense\nGetBindLocation()")), "true")
+        local reads = ns.TakeReads()
+        ok("what was read, for the next photo, taken at once", reads[1].id .. " " .. reads[1].read.reads[1].read .. " " .. TestPhotos.count .. " " .. tostring(ns.TakeReads()), "1795990000123 GetBindLocation() 1 nil")
+        ok("anything else in a place: not a reading", tostring(ns.ReadAsked("[claude-in-wow dit 5]\n\nOù ?")), "false")
+        db.options.ask = false
+        ns.ReadAsked("[claude-in-wow lis 7]\nGetBindLocation()")
+        ok("the game not to be read beyond the photo: refused, and said", tostring(ns.TakeReads()[1].refused) .. " " .. TestPhotos.count, "true 2")
+        db.options.ask = true
+        -- the places set apart, told in combat: once out of it
+        TestPhotos.count = 0
+        inCombat = true
+        ns.TellSpare()
+        ok("places told in combat: not yet", TestPhotos.count, 0)
+        inCombat = false
+        fire("PLAYER_REGEN_ENABLED")
+        ok("out of combat: told in a photo", TestPhotos.count, 1)
+        -- no free slot: no signal taken for a place
+        TestPhotos.list, TestPhotos.loadable, TestPhotos.signal = db.spare.list, C_AddOns.IsAddOnLoadable, db.nextSignal -- (no locals left here)
+        db.spare.list, C_AddOns.IsAddOnLoadable = {}, function() return false end
+        ns.SpareChannels()
+        ok("no free slot: no place, no signal used up", #db.spare.list .. " " .. tostring(db.nextSignal == TestPhotos.signal), "0 true")
+        db.spare.list, C_AddOns.IsAddOnLoadable = TestPhotos.list, TestPhotos.loadable
+    end
     -- a question nobody received
     local lost = { role = "you", text = "Personne ?", at = 5, state = "sent", sentAt = time() - 60, signal = 200 }
     table.insert(messages(), lost)
@@ -2231,6 +2387,7 @@ do -- who answers: the silent mode, or a session the player sees
     ns.OpenClaude("settings")
     ok("the help says it for a session", tostring(findText("Votre dernière question n'a pas été reçue : aucune session") ~= nil), "true")
     ns.SetOption("answerBy", "silent")
+    ok("the silent mode answering: a photo can still be asked", tostring(ns.PhotoSignal() ~= nil), "true")
     local keptStatus, keptUsage = db.claudeStatus, db.usage
     db.claudeStatus, db.usage = nil, nil
     ns.OpenClaude("settings")
@@ -2249,7 +2406,7 @@ do -- who answers: the silent mode, or a session the player sees
     C_AddOns.IsAddOnLoaded, C_AddOns.IsAddOnLoadable, C_AddOns.DoesAddOnExist, C_AddOns.LoadAddOn = loading, loadable, exists, load
 end
 do -- the updates
-    local keptUpdate, keptArrive = db.update, db.options.arrive
+    local keptUpdate, keptArrive, keptPlugin = db.update, db.options.arrive, db.pluginVersion
     local keptPlay, keptSound, keptPhoto = PlaySoundFile, C_Sound, ns.TakePhoto
     local loading, loadable, exists, load = C_AddOns.IsAddOnLoaded, C_AddOns.IsAddOnLoadable, C_AddOns.DoesAddOnExist, C_AddOns.LoadAddOn
     local on, texts, seen, sent = {}, {}, {}, nil
@@ -2267,7 +2424,12 @@ do -- the updates
         for index = was + 1, #timers do timers[index]() end
     end
     ok("told when there is one, the addon by CurseForge, at first", db.options.updates .. " " .. db.options.updateFrom, "notify curseforge")
-    ok("nothing known: no line", tostring(ns.UpdateDue()) .. " " .. tostring(ns.UpdateBadge()), "nil nil")
+    db.pluginVersion = nil
+    do
+        local line, tip = ns.VersionLine()
+        ok("nothing known: the two versions, nothing out, the plugin's unknown", tostring(ns.UpdateDue()) .. " | " .. line .. " | " .. tip:gsub("\n", " / "),
+        "nil | Addon " .. TestVersion .. "  \194\183  Plugin ? | Pas encore regardé. / La version du plugin : connue à la première réponse de Claude. / Clic : les nouveautés")
+    end
     ok("another text is none", tostring(ns.TakeUpdate("Bonjour")), "nil")
     db.settingsTab = "updates"
     ns.OpenClaude("settings")
@@ -2278,8 +2440,9 @@ do -- the updates
     ok("told at the login", ns.UpdateDue() .. " " .. #db.update.notes.frFR .. " " .. db.update.notes.frFR[1], "1.1.0 2 Du neuf = oui")
     ns.OpenClaude()
     local badge
-    for _, f in ipairs(frames) do if f.label and f.label.text == "Mise à jour" then badge = f end end
-    ok("a badge on the title's line", tostring(badge.shown) .. " " .. select(2, ns.UpdateBadge()):gsub("\n", " / "), "true Addon : " .. TestVersion .. ", la 1.1.0 est sortie / Clic : les nouveautés")
+    for _, f in ipairs(frames) do if f.line and f.line.text and f.line.text:find("Plugin", 1, true) then badge = f end end
+    ok("by the title: both versions on a line, the addon's lit with the one out; the plugin's told by its news", badge.line.text .. " | " .. select(2, ns.VersionLine()):gsub("\n", " / "),
+        ns.Theme.Code("clay") .. "Addon " .. TestVersion .. " \226\128\186 1.1.0|r  \194\183  Plugin 1.0.0 | Addon : " .. TestVersion .. ", la 1.1.0 est sortie / Clic : les nouveautés")
     badge.scripts.OnClick(badge)
     local page = findText("Addon : ")
     ok("a click on it opens what is new", db.settingsTab .. " " .. page, "updates Addon : " .. TestVersion .. ", la 1.1.0 est sortie")
@@ -2325,18 +2488,37 @@ do -- the updates
     tick()
     ns.TakeUpdate("[claude-in-wow update]\npluginNow=1.0.0\naddon=1.0.0\nplugin=1.1.0")
     ns.OpenClaude()
-    ok("for the plugin alone too", tostring(badge.shown) .. " " .. select(2, ns.UpdateBadge()):match("^[^\n]*"), "true Plugin : 1.0.0, la 1.1.0 est sortie")
+    ok("for the plugin alone too", badge.line.text .. " | " .. tostring(select(2, ns.VersionLine()):find("\nPlugin : 1.0.0, la 1.1.0 est sortie\n", 1, true) ~= nil), "Addon " .. TestVersion .. "  \194\183  " .. ns.Theme.Code("clay") .. "Plugin 1.0.0 \226\128\186 1.1.0|r | true")
+    ns.NotePluginVersion("1.1.0")
+    ns.OpenClaude()
+    ok("an answer tells a newer plugin: not out any more", badge.line.text .. " " .. tostring(ns.UpdateDue()), "Addon " .. TestVersion .. "  \194\183  Plugin 1.1.0 nil")
+    ns.NotePluginVersion("1.0.0")
     ns.TakeUpdate("[claude-in-wow update]\npluginNow=1.0.0\nchecked=none")
     ns.OpenClaude("settings")
-    ok("nobody received it: said", findText("Le plugin ne répond pas"):match("^[^\n]*"), "Le plugin ne répond pas : le mode silencieux est-il arrêté ? (Aide)")
+    ok("nobody received it: said, and how to update without the silent mode", (findText("Personne n'a répondu"):gsub("\n", " / ")), "Personne n'a répondu : les mises à jour passent par le mode silencieux, qui semble arrêté. / Sans lui : l'addon par CurseForge ; le plugin dans Claude Code : /plugin, onglet Marketplaces, claude-in-wow, activez sa mise à jour automatique (ou la commande claude plugin update wow-mcp@claude-in-wow).")
     ns.AskUpdate(true)
     ok("asked again, to look only", tostring(sent.update.check), "true")
     sent.done(nil)
     ns.TakeUpdate("[claude-in-wow update]\npluginNow=1.0.0\naddon=0.9.0\nplugin=1.0.0\nchecked=ok")
     ns.OpenClaude("settings")
     ok("older is not newer", tostring(ns.UpdateDue()) .. " " .. findText("Tout est à jour"), "nil Tout est à jour.")
+    ns.TakeUpdate("[claude-in-wow update]\npluginNow=1.0.0\naddon=1.1.0\nplugin=1.1.0\ncurseforge=https://www.curseforge.com/wow/addons/claude-in-wow/files/123\ngithub=https://evil.example/x")
+    ns.OpenClaude("settings")
+    do
+        local pills = {}
+        for _, f in ipairs(frames) do if f.source and f.shown then pills[f.source.label] = f end end
+        ok("each version out: how to get it by hand, its page to copy (the release's, else the project's)",
+            tostring(findText("L'addon : téléchargez-le avec l'application CurseForge") ~= nil) .. " " .. tostring(findText("Le plugin : le bouton Mettre à jour") ~= nil) .. " " .. pills.CurseForge.source.url .. " " .. pills.GitHub.source.url,
+            "true true https://www.curseforge.com/wow/addons/claude-in-wow/files/123 https://github.com/tomlrd/claude-in-wow/releases/latest")
+        pills.GitHub.scripts.OnClick(pills.GitHub)
+        ok("a click: the address selected, to copy", stripBox.copyText, pills.GitHub.source.url)
+        IsControlKeyDown = function() return true end
+        stripBox.scripts.OnKeyDown(stripBox, "C")
+        IsControlKeyDown = function() return false end
+        timers[#timers]()
+    end
     ns.SetOption("updateFrom", "curseforge")
-    db.update, db.options.arrive = keptUpdate, keptArrive
+    db.update, db.options.arrive, db.pluginVersion = keptUpdate, keptArrive, keptPlugin
     PlaySoundFile, C_Sound, ns.TakePhoto = keptPlay, keptSound, keptPhoto
     C_AddOns.IsAddOnLoaded, C_AddOns.IsAddOnLoadable, C_AddOns.DoesAddOnExist, C_AddOns.LoadAddOn = loading, loadable, exists, load
 end
@@ -2513,7 +2695,7 @@ do -- the skins
     ok("Claude's skin at first", Theme.Skin().key .. " " .. ns.ChoiceLabel("skin"), "claude Claude")
     local names = {}
     for index, skin in ipairs(Theme.Skins()) do names[index] = ns.L[skin.label] or skin.label end
-    ok("the skins to pick from", table.concat(names, " "), "Claude Legacy Moderne")
+    ok("the skins to pick from, each named in the language shown", table.concat(names, " "), "Claude Classique Moderne")
     local keptTemplate = CreateFrame
     for _, skin in ipairs(Theme.Skins()) do
         for _, templates in ipairs({ true, false }) do -- with the game's templates, and where they are missing
@@ -2616,9 +2798,9 @@ ok("the model, in the settings too", db.options.model .. " " .. settingRows.mode
 db.options.model = "default"
 ns.RenderClaude()
 minimapSwitch.scripts.OnClick(minimapSwitch)
-ok("turned off: the setting and the minimap button", tostring(db.options.minimapButton) .. " " .. tostring(db.minimap.hide), "false true")
+ok("turned off: the setting and the minimap button", tostring(db.options.minimapButton) .. " " .. tostring(minimapButton.shown), "false false")
 minimapSwitch.scripts.OnClick(minimapSwitch)
-ok("on again", tostring(db.options.minimapButton) .. " " .. tostring(db.minimap.hide), "true nil")
+ok("on again", tostring(db.options.minimapButton) .. " " .. tostring(minimapButton.shown), "true true")
 findButton("Réglages").scripts.OnClick(findButton("Réglages"))
 minimapButton.scripts.OnClick(minimapButton, "RightButton")
 ok("a right-click on the minimap button: the settings", tostring(findText("Réglages")), "Réglages")
@@ -2643,6 +2825,14 @@ findButton("Nouvelle conversation").scripts.OnClick(findButton("Nouvelle convers
 ok("a new conversation starts empty", #messages(), 0)
 minimapButton.scripts.OnClick(minimapButton, "LeftButton")
 ok("a second click closes it", window.shown, false)
+do -- the window's photo button: the chat names Claude
+    local kept = ns.TakePhoto
+    TestPhotos.note = nil
+    ns.TakePhoto = function(_, _, said) TestPhotos.note = said return true end
+    for _, f in ipairs(frames) do if f.tooltip == "Photo : Claude voit le jeu tel qu'il est" then f.scripts.OnClick(f) end end
+    ns.TakePhoto = kept
+    ok("the window's photo button: the chat names Claude", tostring(TestPhotos.note), "Photo prise pour Claude : il voit le jeu tel qu'il est.")
+end
 for index = #frames, windowStart, -1 do frames[index] = nil end
 char.marks = earlierMarks
 
@@ -2787,6 +2977,48 @@ ok("compact: black on a band only", tostring(rawget(photoFrame.black.points, "BO
 ok("a question photo: says the question went to Claude, and tells the window", tostring(printed[#printed]:find("Question envoyée à Claude", 1, true) ~= nil) .. " " .. tostring(questionPhotoDone), "true true")
 writePages(output and output .. ".photo.json")
 time = realTime
+do -- what a photo says is empty now; what it read, kept when it fails; the next one once out of combat
+    TestShot = { deflate = LibStub("LibDeflate"), group = GetNumGroupMembers, lines = ns.Game.QuestLines, marks = char.marks } -- a global: few locals left
+    TestShot.kept = TestShot.deflate.CompressDeflate
+    TestShot.deflate.CompressDeflate = function(self, text, ...) TestShot.data = text return TestShot.kept(self, text, ...) end
+    GetNumGroupMembers, char.marks = function() return 0 end, nil
+    ns.Game.QuestLines = function() return (TestShot.lines()), 0 end
+    ns.PutBackReads({ { id = 9, refused = true } })
+    ns.TakePhoto(nil)
+    fire("SCREENSHOT_FAILED")
+    local data = TestShot.data
+    ok("a photo: no group, no marks, no quest left out, said so", tostring(data:find('"group":false', 1, true) ~= nil) .. " " .. tostring(data:find('"marks":false', 1, true) ~= nil) .. " " .. tostring(data:find('"questsNotListed":0', 1, true) ~= nil), "true true true")
+    ok("failed: what it read waits for the next", tostring(data:find('"reads":[{"id":9', 1, true) ~= nil) .. " " .. tostring(ns.ReadsWaiting()), "true true")
+    GetNumGroupMembers, ns.Game.QuestLines, char.marks = TestShot.group, TestShot.lines, TestShot.marks
+    ns.TakePhoto(nil)
+    ns.PutBackReads({ { id = 10, refused = true } }) -- read while it is taken
+    TestShot.count = screenshots
+    photoFrame.scripts.OnUpdate(photoFrame)
+    photoFrame.scripts.OnUpdate(photoFrame)
+    fire("SCREENSHOT_SUCCEEDED")
+    ok("taken: what it read is gone, but what came meanwhile", tostring(screenshots == TestShot.count + 1) .. " " .. tostring(TestShot.data:find('"id":9', 1, true) ~= nil) .. " " .. tostring(ns.ReadsWaiting()), "true true true")
+    inCombat = true
+    timers[#timers]() -- a second later
+    ok("the next photo, in combat: not yet", tostring(photoFrame.shown), "false")
+    inCombat = false
+    fire("PLAYER_REGEN_ENABLED")
+    ok("once out of combat: taken", tostring(photoFrame.shown) .. " " .. tostring(TestShot.data:find('"id":10', 1, true) ~= nil), "true true")
+    fire("SCREENSHOT_FAILED")
+    ns.TakeReads()
+    TestShot.deflate.CompressDeflate = TestShot.kept
+end
+
+do -- a dot on the button that opens the window, as on the conversations
+    local waiting = { role = "you", text = "Où ?", at = time(), state = "sent", sentAt = time() }
+    table.insert(messages(), waiting)
+    ns.RenderClaude()
+    ok("a question waits: the dot, in the colour of the conversations'", tostring(ns.ChatDot()) .. " " .. tostring(minimapButton.dot.shown), "clay true")
+    waiting.answered = true
+    ns.RenderClaude()
+    local any = ns.ChatDot()
+    ok("answered: the dot goes, or says an answer is not seen", tostring(any == nil or any == "accent") .. " " .. tostring(minimapButton.dot.shown == (any ~= nil)), "true true")
+    table.remove(messages())
+end
 
 -- Next session: the same saved data, the addon loaded anew
 frames = {}

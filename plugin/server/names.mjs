@@ -8,6 +8,7 @@ import path from 'node:path';
 import { flavorOf, wowheadSites } from './flavors.mjs';
 import { findWowDir, fold, loadData } from './game.mjs';
 import { dataDir } from './home.mjs';
+import { writeWhole } from './util.mjs';
 
 const TYPES = { 1: 'npc', 3: 'item', 5: 'quest' };
 const MOST = 12;          // names looked up at a time
@@ -24,7 +25,18 @@ export function placesToSearch(wowDir = findWowDir()) {
   let db = null;
   try { db = loadData(wowDir).db; } catch { db = null; }
   const flavor = flavorOf(wowDir, db);
-  return { key: flavor.key, sites: wowheadSites(flavor, db?.game?.locale || 'frFR') };
+  return { key: flavor.key, sites: wowheadSites(flavor, db?.game?.locale) };
+}
+
+// The names of the player's own game never looked up, folded: its places, and its
+// characters ("First Last", "Name - Realm"), whole and each part.
+export function ownNames(db, into = new Set()) {
+  for (const { name } of Array.isArray(db?.places) ? db.places : []) into.add(fold(name));
+  for (const key of Object.keys(db?.characters || {})) {
+    into.add(fold(key));
+    for (const part of key.split(/\s+-\s+|\s+/)) if (part) into.add(fold(part));
+  }
+  return into;
 }
 
 function load() {
@@ -71,7 +83,7 @@ export async function numbers(names, look = search, where = placesToSearch()) {
     while (queue.length && Date.now() < until) await one(queue.shift());
   }));
   if (unknown.length) {
-    try { fs.writeFileSync(file(), JSON.stringify(Object.fromEntries(cache))); } catch { /* not kept */ }
+    try { writeWhole(file(), JSON.stringify(Object.fromEntries(cache))); } catch { /* not kept */ }
   }
   return new Map(wanted.map((name) => [name, cache.get(at(name))]).filter(([, entry]) => entry?.id));
 }

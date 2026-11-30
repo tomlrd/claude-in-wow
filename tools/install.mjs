@@ -10,14 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { findGames, hasAddon } from '../plugin/server/game.mjs';
 import { homeDir } from '../plugin/server/home.mjs';
 import { gameRunning } from '../plugin/server/updates.mjs';
+import { everyFile } from '../plugin/server/util.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const from = path.join(root, 'addon');
 const all = process.argv.includes('--all'); // also where the addon is not yet
-const everyFile = (dir, under = '') => fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((entry) => {
-  const name = under ? `${under}/${entry.name}` : entry.name;
-  return entry.isDirectory() ? everyFile(dir, name) : [name];
-});
 const inbox = (name) => name.startsWith('Inbox/');
 const same = (a, b) => fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
 const listOf = (dir) => fs.readFileSync(path.join(dir, 'claude-in-wow.toc'), 'utf8').split(/\r?\n/).filter((line) => !line.startsWith('##')).join('\n');

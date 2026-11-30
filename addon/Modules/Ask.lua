@@ -1,13 +1,14 @@
--- claude-in-wow: questions prepared in the game, to copy into the
--- assistant from the Claude window (ClaudeWindow.lua). Each carries what it
--- needs, read from the game when it is asked (no /reload needed), after a
--- first line the assistant recognises: "[claude-in-wow <version>] <kind>".
+-- claude-in-wow: questions prepared in the game, from the Claude window
+-- (ClaudeWindow.lua). Each is sent in a photo (Photo.lua), and copied for the player
+-- to paste in Claude only when it cannot be. Each carries what it needs, read from the
+-- game when it is asked (no /reload needed), after a first line Claude recognises:
+-- "[claude-in-wow <version>] <kind>".
 --   /claude              opens or closes the window
 --   /claude photo        a photo of the game (Photo.lua)
 --   /claude <question>   a free question, with the character and the quests (also
 --                    what is written in the Claude window)
 --   /claude bags         the question about the bags
---   /claude marks        the Claude window, waiting for the assistant's answer to
+--   /claude marks        the Claude window, waiting for Claude's answer to
 --                    paste (Marks.lua)
 --   /claude help         how to use it
 
@@ -178,7 +179,7 @@ SlashCmdList.CLAUDEINWOW = function(text)
     elseif L.PHOTO_WORDS[lower(text)] then
         ns.TakePhoto()
     elseif L.HELP_WORDS[lower(text)] then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. L.USAGE)
+        ns.Say(L.USAGE)
     elseif L.BAGS_WORDS[lower(text)] then
         ns.Ask("bags")
     elseif L.MARKS_WORDS[lower(text)] then

@@ -6,6 +6,7 @@
 -- Its place: ns.db.minimap.minimapPos, an angle in degrees (0 on the right, 90 at the top);
 -- ns.db.screenButton = { x, y }, from the middle of the screen.
 -- On the screen it is drawn as the skin draws its boxes (Window/Skins).
+-- A dot on it, as on the conversations: while a question waits, or an answer is not seen yet.
 
 local addonName, ns = ...
 
@@ -18,6 +19,27 @@ local SIZE = 36   -- the one on the screen
 local SCREEN_X, SCREEN_Y = 420, 160 -- its first place, right of the middle
 
 local button, screen
+
+-- The dot, at a corner of a button.
+local function Dot(parent, size, x, y)
+    local dot = parent:CreateTexture(nil, "OVERLAY", nil, 7)
+    dot:SetTexture("Interface\\AddOns\\" .. addonName .. "\\Media\\Claude\\Circle32")
+    dot:SetSize(size, size)
+    dot:SetPoint("TOPRIGHT", x, y)
+    dot:Hide()
+    parent.dot = dot
+end
+
+-- Shown or hidden as the conversations are (ns.ChatDot).
+function ns.UpdateOpenButton()
+    local color = ns.ChatDot and ns.ChatDot()
+    for _, shown in pairs({ minimap = button, screen = screen }) do
+        if shown then
+            shown.dot:SetShown(color ~= nil)
+            if color then shown.dot:SetVertexColor(T.Color(color)) end
+        end
+    end
+end
 
 local function Place()
     local angle = rad(ns.db.minimap.minimapPos or USUAL)
@@ -73,6 +95,7 @@ local function Build()
     ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     ring:SetSize(50, 50)
     ring:SetPoint("TOPLEFT")
+    Dot(button, 8, -4, -4)
 
     button:SetScript("OnClick", Click)
     button:SetScript("OnDragStart", function(self)
@@ -102,6 +125,7 @@ local function BuildScreen()
     T.Box(screen, 10, "chrome", "border", "button")
     screen.icon = T.Logo(screen, SIZE - 12, nil, "OVERLAY")
     screen.icon:SetPoint("CENTER")
+    Dot(screen, 8, -4, -4)
     screen:SetScript("OnClick", Click)
     screen:SetScript("OnDragStart", function(self)
         GameTooltip:Hide()
@@ -126,7 +150,6 @@ end
 
 local function Show(shown)
     ns.db.minimap = ns.db.minimap or {}
-    ns.db.minimap.hide = not shown or nil
     local onScreen = shown and ns.db.options.openButton == "screen"
     local onMinimap = shown and not onScreen
     if onMinimap and not button then Build() end
@@ -139,6 +162,7 @@ local function Show(shown)
         screen:SetShown(onScreen)
         if onScreen then PlaceScreen() end
     end
+    ns.UpdateOpenButton()
 end
 
 -- Once the saved data is loaded (Main.lua).

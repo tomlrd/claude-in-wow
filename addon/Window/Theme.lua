@@ -2,13 +2,15 @@
 -- buttons, menus, scrolling; as the skin the player picked has them (Window\Skins,
 -- one file each; another is taken at the next loading of the interface). What a
 -- skin does not say is Claude's: rounded boxes, Inter, the textures of Media\Claude
--- (drawn by the plugin's tools\claude-art.mjs at twice the size they are shown at).
+-- (drawn by the repository's tools\claude-art.mjs at twice the size they are shown at).
 --   T.AddSkin({
 --       key, label, order,
 --       colors = { page, chrome, ... },   -- the names of Skins\Claude.lua, 0-255, alpha 0-1
 --       fonts = { sans, sansMedium },     -- faces of T.FONTS in place of Claude's
 --       shadow = true,                    -- under the texts
 --       header = 48,                      -- the window's top bar
+--       noDivider = true,                 -- no line under it
+--       closeX = -10,                     -- the close button's place from the right edge
 --       Box(frame, radius, fill, border, layer, role),  -- draws a box: frame.boxFill and
 --           frame.boxBorder (textures to tint), or frame.paintBox(frame, fill, border)
 --       Switch(switch) -> paint(switch, on), Slider(slider), Thumb(scroll) -> thumb,
@@ -268,31 +270,21 @@ end
 -- Our icons one can choose from.
 T.ICONS = { "ArrowUp", "Bag", "MapPin", "Clipboard", "Check", "Copy", "Gear", "NewChat", "Camera", "Plus", "Trash" }
 
--- The addon's logo: Claude's spark, from the texture closest to twice its size, with World
--- of Warcraft's icon (the game's own file) in front of it, shown and hidden with it.
+-- The addon's logo: Claude's spark, from the texture closest to twice its size.
 function T.Logo(parent, size, color, layer)
     local icon = parent:CreateTexture(nil, layer or "ARTWORK")
     icon:SetTexture(ART .. (size <= 16 and "Logo32" or size <= 32 and "Logo64" or "Logo128"))
     icon:SetSize(size, size)
     icon:SetVertexColor(T.Color(color or "clay"))
-    local game = parent:CreateTexture(nil, "OVERLAY")
-    game:SetSize(size * 0.6, size * 0.6)
-    game:SetPoint("CENTER", icon, "CENTER")
-    game:SetTexture("Interface\\FriendsFrame\\Battlenet-WoWicon")
-    icon.game = game
-    hooksecurefunc(icon, "Show", function() game:Show() end)
-    hooksecurefunc(icon, "Hide", function() game:Hide() end)
-    hooksecurefunc(icon, "SetShown", function(_, shown) game:SetShown(shown) end)
     return icon
 end
 
 -- The same in one picture, for where the game takes one file (the AddOns list).
-T.ADDON_ICON = ART .. "LogoWoW"
 
 local function Tooltip(self)
     if not self.tooltip then return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText(self.tooltip, 1, 1, 1)
+    GameTooltip:SetText(self.tooltip, 1, 1, 1, 1, true)
     GameTooltip:Show()
 end
 
@@ -418,6 +410,28 @@ function T.Slider(parent, from, to, step, onChange, unit)
     return slider
 end
 
+-- A text typed in an edit box: it doubles the "|" it is given.
+function T.EditText(text)
+    return strtrim(((text or ""):gsub("||", "|")))
+end
+
+-- An edit box in a scroll frame: as wide as the frame, its cursor kept in view as the
+-- text grows.
+function T.FollowCursor(area, edit)
+    area:SetScript("OnSizeChanged", function(_, width)
+        if width and width > 40 then edit:SetWidth(width) end -- never without a width
+    end)
+    edit:SetScript("OnCursorChanged", function(_, _, y, _, height)
+        local offset, view = area:GetVerticalScroll(), area:GetHeight()
+        y = -y
+        if y < offset then
+            area:SetVerticalScroll(y)
+        elseif y + height > offset + view then
+            area:SetVerticalScroll(y + height - view)
+        end
+    end)
+end
+
 -- A box to write in, one line or several (a longer text scrolls). hint: what it shows
 -- empty. onChange(text) as the player types. SetValue puts a text in it, unless the
 -- player is writing there.
@@ -436,9 +450,7 @@ function T.Edit(parent, several, hint, onChange)
     edit:SetTextColor(T.Color("text"))
     edit:SetSize(200, 16)
     area:SetScrollChild(edit)
-    area:SetScript("OnSizeChanged", function(_, width)
-        if width and width > 40 then edit:SetWidth(width) end -- never without a width
-    end)
+    T.FollowCursor(area, edit)
     frame.hint = T.Text(frame, "sans", 13, "muted")
     frame.hint:SetWordWrap(false)
     frame.hint:SetPoint("TOPLEFT", area, "TOPLEFT")
@@ -447,19 +459,10 @@ function T.Edit(parent, several, hint, onChange)
     local function Mouse() edit:SetFocus() end
     frame:SetScript("OnMouseDown", Mouse)
     area:SetScript("OnMouseDown", Mouse)
-    edit:SetScript("OnCursorChanged", function(_, _, y, _, height)
-        local offset, view = area:GetVerticalScroll(), area:GetHeight()
-        y = -y
-        if y < offset then
-            area:SetVerticalScroll(y)
-        elseif y + height > offset + view then
-            area:SetVerticalScroll(y + height - view)
-        end
-    end)
     edit:SetScript("OnTextChanged", function(self, byPlayer)
         local text = self:GetText() or ""
         frame.hint:SetShown(text == "")
-        if byPlayer then onChange(strtrim((text:gsub("||", "|")))) end -- an edit box doubles the "|" it is given
+        if byPlayer then onChange(T.EditText(text)) end
     end)
     edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     edit:SetScript("OnEnterPressed", function(self)
@@ -478,6 +481,40 @@ function T.Edit(parent, several, hint, onChange)
     end
     function frame:Focus() edit:SetFocus() end
     return frame
+end
+
+-- A link to copy: its label in a pill, its address in the tooltip; a click gives the
+-- address selected, for Ctrl+C. pill:SetSource({ label, url }).
+function T.LinkPill(parent)
+    local pill = CreateFrame("Button", nil, parent)
+    T.Box(pill, 10, "field", "border")
+    pill.icon = T.Icon(pill, "Copy", 10, "muted")
+    pill.icon:SetPoint("LEFT", 8, 0)
+    pill.label = T.Text(pill, "sans", 11, "secondary")
+    pill.label:SetWordWrap(false)
+    pill.label:SetPoint("LEFT", pill.icon, "RIGHT", 5, 0)
+    function pill:SetSource(source)
+        self.source = source
+        self.label:SetWidth(0)
+        self.label:SetText(source.label)
+        local width = min(T.TextWidth(self.label), 220)
+        self.label:SetWidth(width)
+        self:SetSize(8 + 10 + 5 + width + 9, 20)
+    end
+    pill:SetScript("OnEnter", function(self)
+        T.PaintBox(self, "hover", "borderHover")
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(self.source.label, 1, 1, 1, 1, true)
+        GameTooltip:AddLine(self.source.url, 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine(ns.L.SOURCE_TIP, 0.76, 0.75, 0.71, true)
+        GameTooltip:Show()
+    end)
+    pill:SetScript("OnLeave", function(self)
+        T.PaintBox(self, "field", "border")
+        GameTooltip:Hide()
+    end)
+    pill:SetScript("OnClick", function(self) ns.CopyText(self.source.url, ns.L.COPY_LINK) end)
+    return pill
 end
 
 -- A chip: a rounded outline with an icon and a few words, as claude.ai's
@@ -547,7 +584,7 @@ function T.Picker(parent, onClick, bordered, tooltip)
     picker.tooltip = tooltip
     function picker:SetLabel(text)
         self.label:SetText(text)
-        self:SetSize(10 + T.TextWidth(self.label) + 6 + 10 + 9, 28)
+        self:SetSize(10 + T.TextWidth(self.label) + (self.arrow:IsShown() and 6 + 10 or 0) + 9, 28)
     end
     picker:SetScript("OnEnter", function(self)
         T.PaintBox(self, "hover", bordered and "borderHover" or nil)

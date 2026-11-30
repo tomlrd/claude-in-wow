@@ -3,13 +3,15 @@
 //   X-<Type>-IDS          base64 of zlib of a CBOR array of the IDs, ascending
 //   X-<Type>-<id>-S       base64 of CBOR {fieldIndex: value, p: presence bits}
 //   X-<Type>-<id>-<field> base64 of CBOR, one table field
-//   X-l10n-frFR-<Type>    base64 of zlib of CBOR columns ([name, ...]) by ID position
+//   X-l10n-<locale>-<Type> base64 of zlib of CBOR columns ([name, ...]) by ID position
 // A value "~N~" is cut into keys "<key>-1" .. "<key>-N". Strings are CBOR byte
-// strings of UTF-8; sparse Lua lists come as maps with integer keys.
+// strings of UTF-8; sparse Lua lists come as maps with integer keys. Each version of the
+// game has its own .toc (QuestieDB_Forever.toc...) and its support folder of that name.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { flavorOf } from './flavors.mjs';
 
 export const TYPES = { quest: 'Quest', npc: 'Npc', item: 'Item', object: 'Object' };
 
@@ -27,7 +29,7 @@ const FIELDS = {
   Object: ['name', 'questStarts', 'questEnds', 'spawns', 'zoneID', 'factionID', 'waypoints'],
 };
 
-export function decodeCbor(buf) {
+function decodeCbor(buf) {
   let pos = 0;
   const length = (info) => {
     if (info < 24) return info;
@@ -100,12 +102,23 @@ export function values(list) {
 
 let cache = null;
 
-export function questieDbFile(wowDir) {
-  return path.join(wowDir, 'Interface', 'AddOns', 'QuestieDB', 'QuestieDB_Forever.toc');
+// QuestieDB's .toc for the version played (db: the addon's data, which says it), the
+// first of its endings there; null without one.
+function questieDbFile(wowDir, db) {
+  const folder = path.join(wowDir, 'Interface', 'AddOns', 'QuestieDB');
+  return [...flavorOf(wowDir, db).tocs, ''].map((ending) => path.join(folder, `QuestieDB${ending}.toc`)).find((file) => fs.existsSync(file)) || null;
+}
+
+// QuestieDB's support folder of that version (support/Forever...), named as its .toc's
+// ending; or null.
+export function questieSupport(wowDir, db) {
+  const folder = path.join(wowDir, 'Interface', 'AddOns', 'QuestieDB', 'support');
+  return flavorOf(wowDir, db).tocs.map((ending) => path.join(folder, ending.replace(/^[_-]/, ''))).find((dir) => fs.existsSync(dir)) || null;
 }
 
 class QuestieDB {
-  constructor(file) {
+  constructor(file, locale) {
+    this.locale = /^[a-z]{2}[A-Z]{2}$/.test(locale || '') && locale !== 'enUS' ? locale : null;
     this.lines = new Map();
     for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
       if (!line.startsWith('## X-')) continue;
@@ -113,7 +126,7 @@ class QuestieDB {
       if (colon > 0) this.lines.set(line.slice(3, colon), line.slice(colon + 2));
     }
     this.idLists = {};
-    this.localized = {};
+    this.columns = {};
     this.records = new Map();
   }
 
@@ -172,29 +185,31 @@ class QuestieDB {
     return -1;
   }
 
-  // The French columns of an ID: [name, objectives or subName], or [].
-  french(type, id) {
-    this.localized[type] ??= this.packed(`X-l10n-frFR-${type}`) || [];
+  // The columns of an ID in the game's language: [name, objectives or subName], or [].
+  localized(type, id) {
+    if (!this.locale) return [];
+    this.columns[type] ??= this.packed(`X-l10n-${this.locale}-${type}`) || [];
     const at = this.position(type, Number(id));
     if (at < 0) return [];
-    return this.localized[type].map((column) => (Array.isArray(column) ? column[at] : column?.[String(at + 1)]) ?? undefined);
+    return this.columns[type].map((column) => (Array.isArray(column) ? column[at] : column?.[String(at + 1)]) ?? undefined);
   }
 
-  // The name in French when known, else in English.
+  // The name in the game's language when known, else in English.
   name(type, id) {
-    const fr = this.french(type, id)[0];
-    if (typeof fr === 'string' && fr) return fr;
+    const own = this.localized(type, id)[0];
+    if (typeof own === 'string' && own) return own;
     return this.record(type, id)?.name;
   }
 }
 
-// The database, or null when QuestieDB is not installed.
-export function loadQuestie(wowDir) {
-  const file = questieDbFile(wowDir);
+// The database (names in the game's language, locale such as "frFR"), or null when
+// QuestieDB is not installed.
+export function loadQuestie(wowDir, db) {
+  const file = questieDbFile(wowDir, db), locale = db?.game?.locale;
   let stat;
   try { stat = fs.statSync(file); } catch { return null; }
-  if (!cache || cache.file !== file || cache.mtimeMs !== stat.mtimeMs) {
-    cache = { file, mtimeMs: stat.mtimeMs, db: new QuestieDB(file) };
+  if (!cache || cache.file !== file || cache.mtimeMs !== stat.mtimeMs || cache.locale !== locale) {
+    cache = { file, mtimeMs: stat.mtimeMs, locale, db: new QuestieDB(file, locale) };
   }
   return cache.db;
 }

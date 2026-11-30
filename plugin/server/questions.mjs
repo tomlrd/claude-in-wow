@@ -1,14 +1,12 @@
 // Questions sent from the game's Claude window: each
 // travels in a photo, with the game state. Waiting for the next one, for the
-// listening session (listen.mjs) and the silent mode (silent.mjs). The folder
-// is watched, not polled: a photo's pages are read once the folder has been
-// quiet a moment (a PNG takes a while to write, and pages come a second
-// apart).
+// listening session (listen.mjs); the silent mode (silent.mjs) watches the same way
+// (photo.mjs: the folder is watched, a photo's pages read once it has been quiet a
+// moment, as a PNG takes a while to write and pages come a second apart).
 
-import fs from 'node:fs';
-import { newestQuestion } from './photo.mjs';
+import { fold } from './game.mjs';
+import { newestQuestion, waitForPhoto } from './photo.mjs';
 
-const QUIET_MS = 1500;
 const MAX_READ = 60e3; // characters
 const MAX_PROPOSED = 5;
 const LIMITS = { // what a module turned off in the addon takes from Claude
@@ -19,14 +17,17 @@ const LIMITS = { // what a module turned off in the addon takes from Claude
   actions: 'no buttons block',
   route: 'no route block',
   why: 'no why block',
+  sources: 'no sources block',
 };
-const NEWER = ['route', 'why']; // blocks the addon says it knows: an older one would show them as they are
+const NEWER = ['route', 'why', 'sources']; // blocks the addon says it knows: an older one would show them as they are
 
 // The modules the player turned off, by key (all on: none).
 export function turnedOff(question) {
   return Array.isArray(question.options?.off) ? question.options.off.filter((key) => typeof key === 'string') : [];
 }
-const TOPICS = new Set('guild friends groups reputations currencies talents spells stats recipes achievements lockouts calendar played chat'.split(' '));
+
+// What a question can have read in the game, as the addon names it.
+export const TOPICS = ['guild', 'friends', 'groups', 'reputations', 'currencies', 'talents', 'spells', 'stats', 'recipes', 'achievements', 'lockouts', 'calendar', 'played', 'chat'];
 
 // For Claude, with a question: what was read in the game for it, and the player's
 // limits (none at first).
@@ -56,28 +57,7 @@ export function askedAt(photo) {
 // folder, as soon as there is one: a promise of the photo carrying it, or of
 // null after ms milliseconds without one. takes(question): which ones.
 export function waitForQuestion(screenshotsDir, after, ms, takes) {
-  return new Promise((resolve) => {
-    let watcher = null, timer = null, deadline = null;
-    const finish = (photo) => {
-      clearTimeout(timer);
-      clearTimeout(deadline);
-      if (watcher) watcher.close();
-      resolve(photo);
-    };
-    const check = () => {
-      let photo = null;
-      try { photo = newestQuestion(screenshotsDir, after, takes); } catch { photo = null; }
-      if (photo) finish(photo);
-      return photo;
-    };
-    if (check()) return;
-    fs.mkdirSync(screenshotsDir, { recursive: true });
-    watcher = fs.watch(screenshotsDir, () => {
-      clearTimeout(timer);
-      timer = setTimeout(check, QUIET_MS);
-    });
-    deadline = setTimeout(() => finish(null), ms);
-  });
+  return waitForPhoto(screenshotsDir, () => newestQuestion(screenshotsDir, after, takes), ms);
 }
 
 // ------------------------------------------------ the questions kept
@@ -87,13 +67,9 @@ const EMPTY = new Set(('avec dans pour plus moins tres bien faire fait font faut
   + 'gens tout tous toute toutes autre autres encore actuellement maintenant ensuite peux peut peuvent dois doit veux sais cette celui celle entre meme sans sous chez vers puis donc alors aussi comme '
   + 'what which where when with from that this they them there their have does about more most some other people now next should could would').split(' '));
 
-function plain(text) {
-  return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-}
-
 // The stems of a text's words: five letters, without capitals nor accents.
 function stems(text) {
-  return new Set(plain(text).split(/[^a-z0-9]+/).filter((word) => word.length >= 4 && !EMPTY.has(word)).map((word) => word.slice(0, 5)));
+  return new Set(fold(text).split(/[^a-z0-9]+/).filter((word) => word.length >= 4 && !EMPTY.has(word)).map((word) => word.slice(0, 5)));
 }
 
 // The addon's blocks (questions, buttons, marks, strings, routes...) put in a code block when a model
@@ -147,12 +123,12 @@ export function keepRelated(text, question, asked = []) {
 function wellRead(line) {
   const [words, ...rest] = line.split('|');
   const wanted = rest.join('|').trim();
-  const bare = wanted.replace(/^topics?\s+/i, '').split(/[\s,]+/).filter((name) => TOPICS.has(name.toLowerCase()));
+  const bare = wanted.replace(/^topics?\s+/i, '').split(/[\s,]+/).filter((name) => TOPICS.includes(name.toLowerCase()));
   if (/^read\s+\S/i.test(wanted)) return `${words.trim()} | ${wanted}`;
   return bare.length ? `${words.trim()} | topics ${bare.join(' ').toLowerCase()}` : words.trim();
 }
 
 // A question's words, without capitals, accents nor punctuation, to tell it was asked.
 function same(text) {
-  return plain(text).split(/[^a-z0-9]+/).filter(Boolean).join(' ');
+  return fold(text).split(/[^a-z0-9]+/).filter(Boolean).join(' ');
 }

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { everyFile } from '../plugin/server/util.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, 'dist'), out = path.join(dist, 'claude-in-wow');
@@ -24,16 +25,11 @@ const version = /^## Version: (.+)$/m.exec(toc)[1].trim();
 
 const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc32 = (data) => { let c = 0xffffffff; for (const byte of data) c = CRC[(c ^ byte) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-const everyFile = (dir, under = '') => fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((entry) => {
-  const name = under ? `${under}/${entry.name}` : entry.name;
-  return entry.isDirectory() ? everyFile(dir, name) : [name];
-}).sort();
-
 // A zip of the folder, the same each time for the same files.
 function zip(from) {
   const bodies = [], heads = [];
   let at = 0;
-  for (const name of everyFile(from)) {
+  for (const name of everyFile(from).sort()) {
     const data = fs.readFileSync(path.join(from, name)), file = Buffer.from(`claude-in-wow/${name}`);
     const packed = zlib.deflateRawSync(data, { level: 9 });
     const common = Buffer.alloc(26);

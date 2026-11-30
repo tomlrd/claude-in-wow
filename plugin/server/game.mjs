@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { homeDir } from './home.mjs';
-import { isPhotoFile, newestPhoto, withPhoto } from './photo.mjs';
+import { isPhotoFile, newestOf, newestPhoto, withPhoto } from './photo.mjs';
 import { parseSavedVariables } from './savedvars.mjs';
 
 const ADDON_FILE = 'claude-in-wow.lua';
@@ -103,7 +103,7 @@ export function findWowDir() {
 }
 
 // The newest claude-in-wow.lua among the game's accounts.
-export function findSavedVariables(wowDir) {
+function findSavedVariables(wowDir) {
   const accounts = path.join(wowDir, 'WTF', 'Account');
   let best = null;
   for (const account of safeList(accounts)) {
@@ -128,10 +128,10 @@ const caches = new Map(); // game -> its saved data, as last read
 // A photo newer than the snapshot (photo.mjs) stands in for its character.
 export function loadData(wowDir = findWowDir()) {
   const data = loadSnapshot(wowDir);
-  if (data.error || data.noCompanion) return data;
+  if (data.error || data.noAddonData) return data;
   const photo = newestPhoto(screenshotsDir(data.wowDir), (key) => data.db.characters?.[key]?.savedAt);
   if (!photo) return data;
-  return { ...data, db: withPhoto(data.db, photo), photo: { files: photo.files, savedAt: photo.savedAt } };
+  return { ...data, db: withPhoto(data.db, photo), photo: { files: photo.files, savedAt: photo.savedAt, session: Boolean(photo.spare) } };
 }
 
 function loadSnapshot(wowDir) {
@@ -140,7 +140,7 @@ function loadSnapshot(wowDir) {
   }
 
   const found = findSavedVariables(wowDir);
-  if (!found) return { wowDir, db: {}, noCompanion: true };
+  if (!found) return { wowDir, db: {}, noAddonData: true };
   const cached = caches.get(wowDir);
   if (cached && cached.file === found.file && cached.mtimeMs === found.mtimeMs) return cached;
   const globals = parseSavedVariables(fs.readFileSync(found.file));
@@ -148,7 +148,26 @@ function loadSnapshot(wowDir) {
   return caches.get(wowDir);
 }
 
-export const NO_COMPANION = 'No claude-in-wow data yet: install the claude-in-wow addon, then reload or log out once in game (it notes the game state then).';
+export const NO_ADDON_DATA = 'No claude-in-wow data yet: install the claude-in-wow addon, then reload or log out once in game (it notes the game state then).';
+
+// Whether the game listens to what comes from a session the player sees: one answers it,
+// with what is said there shown in the game (its newest photo says so, else its saved settings).
+export function gameListens(wowDir) {
+  let data = null;
+  try { data = loadData(wowDir); } catch { return false; }
+  if (data.photo) return data.photo.session;
+  const { answerBy, saidInGame, arrive } = data.db?.options || {};
+  return answerBy === 'session' && saidInGame !== false && arrive !== false;
+}
+
+// What the game told last of something, in a photo (inPhoto: its field there) or its saved
+// data (inSaved), the newest by its time field at; or null.
+export function newestTold(wowDir, inPhoto, inSaved, at) {
+  let seen = null, saved = null; // the photo first: reading the saved data deletes those it replaces
+  try { seen = newestOf(screenshotsDir(wowDir), (photo) => photo[inPhoto], at); } catch { seen = null; }
+  try { saved = loadData(wowDir).db?.[inSaved] || null; } catch { saved = null; }
+  return (seen?.[at] || 0) >= (saved?.[at] || 0) ? seen : saved;
+}
 
 // Characters, newest snapshot first: [{ key, data }].
 export function characters(db) {

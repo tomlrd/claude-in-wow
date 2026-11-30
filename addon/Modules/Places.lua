@@ -9,8 +9,8 @@
 
 local addonName, ns = ...
 
-local find, floor, format, gsub, ipairs, lower, match, next, pairs, pcall, select, sort, sub, tonumber =
-    string.find, math.floor, string.format, string.gsub, ipairs, string.lower, string.match, next, pairs, pcall, select, table.sort, string.sub, tonumber
+local find, floor, format, gsub, ipairs, lower, match, next, pairs, select, sort, sub, tonumber =
+    string.find, math.floor, string.format, string.gsub, ipairs, string.lower, string.match, next, pairs, select, table.sort, string.sub, tonumber
 local byte = string.byte
 local L, T = ns.L, ns.Theme
 
@@ -86,11 +86,7 @@ local FIRST_NAMED = 1411
 local places -- name -> { name, map, x, y }
 local names  -- the names, the longest first
 
-local function Try(fn, ...)
-    if not fn then return nil end
-    local ok, result = pcall(fn, ...)
-    return ok and result or nil
-end
+local Try = ns.Try
 
 local function Add(name, kind, map, x, y, shown)
     name = ns.Clean(name)

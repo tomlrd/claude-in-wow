@@ -26,11 +26,7 @@ ns.Module({
 local players -- name -> { name, level, class (localized), file (of the class), zone, rank, note, online, me }
 local names
 
-local function Try(fn, ...)
-    if not fn then return nil end
-    local ok, first, second = pcall(fn, ...)
-    if ok then return first, second end
-end
+local Try = ns.Try
 
 local function Class(id)
     local info = id and Try(C_CreatureInfo and C_CreatureInfo.GetClassInfo, id)
@@ -65,11 +61,13 @@ end
 local function Build()
     players, names = {}, {}
     for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
-        local name, surname = Try(UnitName, unit)
-        if unit == "player" and ns.Surname() then name, surname = ns.Surname() end
+        -- a surname for oneself only (Forever): for the others, the second value is their realm
+        local name, surname
+        if unit == "player" then name, surname = ns.Surname() end
+        name = name or Try(UnitName, unit)
         if ns.Clean(name) then
             local class, file = Try(UnitClass, unit)
-            Add({ name = ns.Clean(surname) and surname ~= "" and name .. " " .. surname or name, level = ns.Clean(Try(UnitLevel, unit)), class = class, file = file,
+            Add({ name = surname and name .. " " .. surname or name, level = ns.Clean(Try(UnitLevel, unit)), class = class, file = file,
                 online = true, me = unit == "player" or nil })
         end
     end

@@ -29,14 +29,14 @@ function ns.NoteModel(model, picked)
 end
 
 -- What a question tells the silent mode: the model and its effort (nil: the
--- default), and how to answer.
+-- default, or a session the player sees answers: its own), and how to answer.
 function ns.QuestionChoices()
-    local options = ns.db.options
-    return options.model ~= "default" and options.model or nil, options.effort ~= "default" and options.effort or nil, {
+    local options, session = ns.db.options, ns.BySession()
+    return not session and options.model ~= "default" and options.model or nil, not session and options.effort ~= "default" and options.effort or nil, {
         renew = options.renew, renewAt = options.renewAt * 1000, remember = options.remember,
-        renewPause = options.renewPause * 60, renewPauseAt = options.renewPauseAt * 1000, parallel = options.parallel,
+        renewPause = options.renewPause * 60, renewPauseAt = options.renewPauseAt * 1000, parallel = options.parallel, openWeb = options.openWeb or nil,
         language = ns.Language(), soundStart = options.soundStart, soundReady = options.soundReady,
-        slots = ns.WantedSlots(), off = ns.ModulesOff(), blocks = { "route", "why" }, by = options.answerBy,
+        slots = ns.WantedSlots(), off = ns.ModulesOff(), blocks = { "route", "why", "sources" }, by = options.answerBy,
     }
 end
 
@@ -210,6 +210,7 @@ ns.Module({
         { key = "model", label = "MODEL", tip = "OPTION_MODEL_TIP", default = "default", choices = Models, shown = ModelShown },
         { key = "effort", label = "EFFORT", tip = "OPTION_EFFORT_TIP", default = "default", choices = Efforts },
         { key = "parallel", label = "OPTION_PARALLEL", tip = "OPTION_PARALLEL_TIP", default = true },
+        { key = "openWeb", label = "OPEN_WEB", tip = "OPEN_WEB_TIP", default = false },
     },
 })
 ns.Module({

@@ -52,7 +52,7 @@ local function At(list, x, y)
     local best, place, distance
     for index, entry in ipairs(list) do
         local text = entry.text
-        local top, bottom, left, right = text:GetTop(), text:GetBottom(), text:GetLeft(), text:GetRight()
+        local top, bottom = text:GetTop(), text:GetBottom()
         if top and bottom then
             local away = y > top and y - top or y < bottom and bottom - y or 0
             if not distance or away < distance then best, place, distance = entry, index, away end

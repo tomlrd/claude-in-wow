@@ -1,7 +1,7 @@
--- claude-in-wow: the assistant's marks on the bags. After its answer
--- about the bags, the assistant gives a block that comes back with the answer
--- pasted in the Claude window (also opened by /claude marks),
--- where a button applies it:
+-- claude-in-wow: Claude's marks on the bags. After its answer about the
+-- bags, Claude gives a block that comes with the answer in the Claude window,
+-- by itself (Inbox.lua) or pasted (also opened by /claude marks), where a
+-- button applies it:
 --   [claude-in-wow] marks
 --   sell 11988 Agility and Stamina, of no use to a mage
 --   destroy 17781 quest already handed in
@@ -9,13 +9,13 @@
 -- pasted marks replace the earlier ones. Each shows as a small icon on the
 -- item in the bags, whoever draws them (BagSlots.lua), and as a line in its tooltip, and
 -- goes once its item has left the bags.
--- ns.char.marks = { [itemID] = { action, reason, at } }; ns.char.marksOf: the answer
+-- ns.char.marks = { [itemID] = { action, reason } }; ns.char.marksOf: the answer
 -- they came with (its time)
 
 local addonName, ns = ...
 
 local find, format, gsub, lower, match, gmatch, sub = string.find, string.format, string.gsub, string.lower, string.match, string.gmatch, string.sub
-local concat, ipairs, next, pairs, pcall, time, tonumber, type = table.concat, ipairs, next, pairs, pcall, time, tonumber, type
+local concat, ipairs, next, pairs, pcall, tonumber, type = table.concat, ipairs, next, pairs, pcall, tonumber, type
 local L = ns.L
 
 local ICON_SIZE = 14
@@ -67,7 +67,7 @@ function ns.ParseMarks(text)
             reason = gsub(reason, "^[%s:%-]+", "")
             reason = gsub(reason, "^\226\128[\147\148]%s*", "") -- – or —
             if not marks[id] then count = count + 1 end
-            marks[id] = { action = action, reason = reason ~= "" and reason or nil, at = time() }
+            marks[id] = { action = action, reason = reason ~= "" and reason or nil }
         elseif line ~= "" and not match(line, "^%[") then -- the block's first line starts with [
             skipped[#skipped + 1] = line
         end
@@ -152,9 +152,7 @@ end
 -- The marks' life
 ----------------------------------------------------------------------
 
-local function Say(text)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. text)
-end
+local Say = ns.Say
 
 -- Items marked and seen in the bags this session: one gone from the bags
 -- since (sold, banked, destroyed, used) loses its mark. Marks of items not

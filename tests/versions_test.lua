@@ -150,7 +150,7 @@ local done, problem = pcall(function()
     if old then ContainerFrame_Update(ContainerFrame1) end
     ns.TakePhoto()
     for _, entry in ipairs(db.errors) do
-        ok(version .. ": no error of its own", entry.kind == "companion" and entry.message or nil, nil)
+        ok(version .. ": no error of its own", entry.kind == "addon" and entry.message or nil, nil)
     end
 end)
 if not done then

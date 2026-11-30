@@ -143,7 +143,7 @@ local function Thumb(scroll)
 end
 
 T.AddSkin({
-    key = "legacy", label = "Legacy", order = 20, header = 24, shadow = true, noDivider = true, closeX = 1,
+    key = "legacy", label = "SKIN_LEGACY", order = 20, header = 24, shadow = true, noDivider = true, closeX = 1,
     fonts = { sans = "game", sansMedium = "game" },
     buttonTemplate = "UIPanelButtonTemplate", sliderTemplate = "UISliderTemplate", closeTemplate = "UIPanelCloseButtonNoScripts",
     Close = function(button) button:SetSize(24, 24) end,

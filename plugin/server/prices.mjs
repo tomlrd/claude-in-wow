@@ -10,7 +10,7 @@ const TABLE = /LoadData\("([A-Z_]+)","([^"]+)",\[\[return \{downloadTime=(\d+),f
 
 let cache = null;
 
-export function pricesFile(wowDir) {
+function pricesFile(wowDir) {
   return path.join(wowDir, 'Interface', 'AddOns', 'TradeSkillMaster_AppHelper', 'AppData.lua');
 }
 

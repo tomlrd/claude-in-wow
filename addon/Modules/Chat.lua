@@ -6,9 +6,8 @@
 
 local addonName, ns = ...
 
-local date, gsub, ipairs, pairs, pcall, strtrim, time, tremove, type =
-    date, string.gsub, ipairs, pairs, pcall, strtrim, time, table.remove, type
-local L = ns.L
+local date, gsub, pairs, pcall, strtrim, time, tremove, type =
+    date, string.gsub, pairs, pcall, strtrim, time, table.remove, type
 
 local MAX_LINES = 120 -- noted
 local SENT = 60       -- in a question

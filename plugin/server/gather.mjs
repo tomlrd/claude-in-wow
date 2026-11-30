@@ -1,5 +1,5 @@
 // The gathering nodes the player's GatherMate2 has recorded (its saved data),
-// with node names from GatherMate2's own files, in French when it has them.
+// with node names from GatherMate2's own files, in the game's language when it has them.
 // GatherMate2<Kind>DB = { [uiMapID] = { [coordKey] = nodeID } } where
 // x = floor(key / 1e6) / 1e4 and y = floor(key % 1e6 / 100) / 1e4 (0-1).
 
@@ -22,13 +22,15 @@ function read(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
 }
 
-// { "Mining": Map(nodeID -> name) }
-export function nodeNames(wowDir) {
-  if (names && names.wowDir === wowDir) return names.byKind;
+// { "Mining": Map(nodeID -> name) }, in the game's language (locale, such as "frFR").
+export function nodeNames(wowDir, locale) {
+  if (names && names.wowDir === wowDir && names.locale === locale) return names.byKind;
   const folder = path.join(wowDir, 'Interface', 'AddOns', 'GatherMate2');
-  const french = new Map();
-  for (const file of [path.join(folder, 'Locales', 'GatherMate2-frFR.lua'), path.join(folder, 'Locales', 'Vanilla', 'GatherMate2-Vanilla-frFR.lua')]) {
-    for (const m of read(file).matchAll(/^\s*NLV?\["([^"]+)"\]\s*=\s*"([^"]*)"/gm)) french.set(m[1], m[2]);
+  const translated = new Map();
+  const files = /^[a-z]{2}[A-Z]{2}$/.test(locale || '') && locale !== 'enUS'
+    ? [path.join(folder, 'Locales', `GatherMate2-${locale}.lua`), path.join(folder, 'Locales', 'Vanilla', `GatherMate2-Vanilla-${locale}.lua`)] : [];
+  for (const file of files) {
+    for (const m of read(file).matchAll(/^\s*NLV?\["([^"]+)"\]\s*=\s*"([^"]*)"/gm)) translated.set(m[1], m[2]);
   }
 
   // node_ids: a tab-indented table of kinds, each of ["Name"] = id or
@@ -39,7 +41,7 @@ export function nodeNames(wowDir) {
   let kind = null;
   let pending = null;
   const add = (name, id) => {
-    if (kind && !byKind[kind].has(id)) byKind[kind].set(id, french.get(name) || name);
+    if (kind && !byKind[kind].has(id)) byKind[kind].set(id, translated.get(name) || name);
   };
   for (const raw of lines) {
     if (/^\}/.test(raw)) break; // the end of node_ids
@@ -56,7 +58,7 @@ export function nodeNames(wowDir) {
     const id = /^id\s*=\s*(\d+)/.exec(line);
     if (id && pending) { add(pending, Number(id[1])); pending = null; }
   }
-  names = { wowDir, byKind };
+  names = { wowDir, locale, byKind };
   return byKind;
 }
 

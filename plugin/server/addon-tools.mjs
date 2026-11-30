@@ -24,10 +24,10 @@ export const ADDON_TOOLS = [
     run(args) {
       const data = loadData();
       if (data.error) return data;
-      const installed = installedAddons(data.wowDir);
+      const installed = installedAddons(data.wowDir, data.db?.game?.locale);
       const folder = characterFolder(data.wowDir, args.character);
       const enabled = folder ? enabledAddons(folder.dir) : {};
-      const snapshot = data.noCompanion ? null : pickCharacter(data.db, args.character)?.data;
+      const snapshot = data.noAddonData ? null : pickCharacter(data.db, args.character)?.data;
       const loadedInfo = new Map((snapshot?.addons || []).map((a) => [a.name, a]));
       const names = new Set(installed.map((a) => a.name));
 
@@ -81,8 +81,10 @@ export const ADDON_TOOLS = [
       const data = loadData();
       if (data.error) return data;
       const folder = characterFolder(data.wowDir, args.character);
-      const addon = installedAddons(data.wowDir).find((a) => fold(a.name) === fold(args.addon));
-      const files = savedVariablesFiles(data.wowDir, addon?.name || args.addon, folder);
+      const addon = installedAddons(data.wowDir, data.db?.game?.locale).find((a) => fold(a.name) === fold(args.addon));
+      // an addon installed, else a name alone
+      const name = addon?.name || (/^[\w.-]+$/.test(String(args.addon)) ? String(args.addon) : null);
+      const files = name ? savedVariablesFiles(data.wowDir, name, folder) : [];
       if (!files.length) {
         return { error: `No saved data found for "${args.addon}". ${addon ? `It saves: ${[...addon.savedVariables, ...addon.savedVariablesPerCharacter].join(', ') || 'nothing'}.` : 'Check the folder name with the addons tool.'}` };
       }
@@ -100,7 +102,7 @@ export const ADDON_TOOLS = [
         }
         return { ...base, path: args.path, value: node === undefined ? 'nothing at this path' : outline(node, Math.max(1, Math.min(Number(args.depth) || 6, 12))) };
       });
-      return { addon: addon?.name || args.addon, files: results };
+      return { addon: name, files: results };
     },
   },
 ];

@@ -3,8 +3,8 @@
 
 import { characterFolder, savedVariablesFiles } from './addons.mjs';
 import { decodeCoord, KINDS, nodeNames } from './gather.mjs';
-import { flavorOf } from './flavors.mjs';
-import { characters, findWowDir, fold, loadData, notedItems, pickCharacter, questsDone } from './game.mjs';
+import { flavorOf, wowheadSites } from './flavors.mjs';
+import { fold, loadData, notedItems, pickCharacter, questsDone } from './game.mjs';
 import { loadPrices, priceOf } from './prices.mjs';
 import { loadQuestie, slot, values } from './questie.mjs';
 import { readSaved } from './saved.mjs';
@@ -13,9 +13,12 @@ import { mapName, uiMapOf, zoneName } from './zones.mjs';
 
 const NO_QUESTIE = 'Questie\'s database (the QuestieDB addon) is not installed: use Wowhead instead.';
 const RANKS = ['normal', 'elite', 'rare elite', 'boss', 'rare'];
-const MAX_MATCHES = 10;
 
-const wowhead = (type, id) => `https://www.wowhead.com${flavorOf(findWowDir()).wowhead[0]}/fr/${type}=${id}`;
+// A page of Wowhead for the version played, in the game's language (data: loadData's).
+function wowhead(data, type, id) {
+  const [sites] = wowheadSites(flavorOf(data.wowDir, data.db), data.db?.game?.locale);
+  return `${sites.at(-1)}/${type}=${id}`;
+}
 
 // Where an NPC or object spawns: zones by number of spawns, a few coordinates
 // each, and the game's map of the zone (uiMapID, for map links in answers).
@@ -33,7 +36,7 @@ function where(wowDir, spawns, maxZones = 4, maxPoints = 3) {
     }));
 }
 
-// IDs matching a number or part of a name (French first, then English).
+// IDs matching a number or part of a name (in the game's language first, then English).
 function resolve(db, type, query) {
   const text = String(query ?? '').trim();
   if (/^\d+$/.test(text)) return db.record(type, Number(text)) ? [Number(text)] : [];
@@ -41,8 +44,8 @@ function resolve(db, type, query) {
   if (!q) return [];
   const exact = [], partial = [];
   for (const id of db.ids(type)) {
-    const fr = db.french(type, id)[0];
-    const name = fold(typeof fr === 'string' ? fr : '');
+    const own = db.localized(type, id)[0];
+    const name = fold(typeof own === 'string' ? own : '');
     if (name === q) exact.push(id); else if (name.includes(q)) partial.push(id);
   }
   if (!exact.length && !partial.length) {
@@ -67,7 +70,7 @@ function matches(db, type, ids) {
 // it, else Questie's and ItemQuester's saved data.
 function completed(wowDir, characterQuery) {
   const data = loadData();
-  const character = data.noCompanion ? undefined : pickCharacter(data.db, characterQuery);
+  const character = data.noAddonData ? undefined : pickCharacter(data.db, characterQuery);
   const noted = questsDone(character?.data);
   if (noted) return noted;
   const key = character?.key;
@@ -97,9 +100,10 @@ function actors(db, wowDir, list) {
   return out;
 }
 
-function questDetails(db, wowDir, id, characterQuery) {
+function questDetails(db, data, id, characterQuery) {
+  const { wowDir } = data;
   const q = db.record('Quest', id);
-  const fr = db.french('Quest', id);
+  const own = db.localized('Quest', id);
   const objectives = q.objectives || [];
   const done = completed(wowDir, characterQuery);
   const zone = q.zoneOrSort ? zoneName(wowDir, q.zoneOrSort) : undefined;
@@ -110,7 +114,7 @@ function questDetails(db, wowDir, id, characterQuery) {
     level: q.questLevel,
     requiredLevel: q.requiredLevel,
     zone,
-    objectivesText: values(fr[1]).length ? values(fr[1]) : values(q.objectivesText),
+    objectivesText: values(own[1]).length ? values(own[1]) : values(q.objectivesText),
     startedBy: actors(db, wowDir, q.startedBy),
     finishedBy: actors(db, wowDir, q.finishedBy),
     kill: values(slot(objectives, 1)).map((o) => ({ ...brief(db, 'Npc', o[0]), where: where(wowDir, db.record('Npc', o[0])?.spawns, 3, 3) })),
@@ -126,7 +130,7 @@ function questDetails(db, wowDir, id, characterQuery) {
     requires: [...values(q.preQuestSingle), ...values(q.preQuestGroup)].map((p) => ({ ...brief(db, 'Quest', p), done: done ? done.has(p) : undefined })),
     nextQuest: q.nextQuestInChain ? brief(db, 'Quest', q.nextQuestInChain) : undefined,
     handedIn: done ? done.has(id) : 'unknown',
-    wowhead: wowhead('quest', id),
+    wowhead: wowhead(data, 'quest', id),
   };
 }
 
@@ -162,7 +166,7 @@ function itemQuests(db, wowDir, data, id, it) {
   for (const q of values(it?.relatedQuests)) if (!roles.has(q)) roles.set(q, 'related');
   if (!roles.size) return [];
   const done = completed(wowDir);
-  const char = data.noCompanion ? null : pickCharacter(data.db);
+  const char = data.noAddonData ? null : pickCharacter(data.db);
   const inLog = new Set((char?.data.quests || []).map((q) => q.id));
   return [...roles].slice(0, 12).map(([q, role]) => ({
     ...brief(db, 'Quest', q),
@@ -180,7 +184,7 @@ function inGame(entry) {
 }
 
 // Item IDs whose name in the snapshots matches (the game's own names, which
-// Questie may not have in French for Forever's items).
+// Questie may not have in the game's language for Forever's items).
 function resolveNoted(noted, query) {
   const text = String(query ?? '').trim();
   if (/^\d+$/.test(text)) return noted.has(Number(text)) ? [Number(text)] : [];
@@ -197,9 +201,9 @@ function lookup(type, run) {
   return (args) => {
     const data = loadData();
     if (data.error) return data;
-    const db = loadQuestie(data.wowDir);
+    const db = loadQuestie(data.wowDir, data.db);
     let ids = db ? resolve(db, type, args.query) : [];
-    if (!ids.length && type === 'Item' && !data.noCompanion) {
+    if (!ids.length && type === 'Item' && !data.noAddonData) {
       // an item the player has, under the game's name, or one Questie lacks
       const noted = notedItems(data.db);
       const found = resolveNoted(noted, args.query);
@@ -224,70 +228,70 @@ function notedOnly(data, id, entry, noQuestie) {
       : 'Not in Questie\'s database: what the game says of it, from the player\'s snapshot.',
     inGame: inGame(entry),
     price: prices ? priceOf(prices, id) || undefined : undefined,
-    wowhead: wowhead('item', id),
+    wowhead: wowhead(data, 'item', id),
   };
 }
 
 export const LOOKUP_TOOLS = [
   {
     name: 'quest_info',
-    description: 'A quest from Questie\'s database (installed with the game\'s addons, Forever quests included): French and English names, level, zone, who gives and takes it and where (coordinates in % of the zone map), objectives with where the creatures, objects and drops are, the quests it needs, the next one, whether the character handed it in, and its Wowhead link. By ID or part of its name.',
+    description: 'A quest from Questie\'s database (installed with the game\'s addons, Forever quests included): names in the game\'s language and in English, level, zone, who gives and takes it and where (coordinates in % of the zone map), objectives with where the creatures, objects and drops are, the quests it needs, the next one, whether the character handed it in, and its Wowhead link. By ID or part of its name.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'The quest\'s ID or part of its name (French or English).' },
+        query: { type: 'string', description: 'The quest\'s ID or part of its name (in the game\'s language or in English).' },
         character: { type: 'string', description: 'Part of a character\'s name, for "handed in". By default the newest snapshot\'s.' },
       },
       required: ['query'],
       additionalProperties: false,
     },
-    run: lookup('Quest', (db, wowDir, id, args) => questDetails(db, wowDir, id, args.character)),
+    run: lookup('Quest', (db, wowDir, id, args, data) => questDetails(db, data, id, args.character)),
   },
   {
     name: 'npc_info',
-    description: 'An NPC or creature from Questie\'s database: French and English names, title, level, rank (elite, rare, boss), faction, where it spawns (zones and coordinates in %), the quests it gives and takes, and its Wowhead link. By ID or part of its name.',
+    description: 'An NPC or creature from Questie\'s database: names in the game\'s language and in English, title, level, rank (elite, rare, boss), faction, where it spawns (zones and coordinates in %), the quests it gives and takes, and its Wowhead link. By ID or part of its name.',
     inputSchema: {
       type: 'object',
-      properties: { query: { type: 'string', description: 'The NPC\'s ID or part of its name (French or English).' } },
+      properties: { query: { type: 'string', description: 'The NPC\'s ID or part of its name (in the game\'s language or in English).' } },
       required: ['query'],
       additionalProperties: false,
     },
-    run: lookup('Npc', (db, wowDir, id) => {
+    run: lookup('Npc', (db, wowDir, id, args, data) => {
       const n = db.record('Npc', id);
-      const fr = db.french('Npc', id);
+      const own = db.localized('Npc', id);
       return {
         id,
         name: db.name('Npc', id),
         nameEnglish: n.name,
-        title: (typeof fr[1] === 'string' && fr[1]) || n.subName,
+        title: (typeof own[1] === 'string' && own[1]) || n.subName,
         level: n.minLevel === n.maxLevel ? n.minLevel : `${n.minLevel}-${n.maxLevel}`,
         rank: RANKS[n.rank || 0],
         friendlyTo: { A: 'Alliance', H: 'Horde', AH: 'Alliance and Horde' }[n.friendlyToFaction] || 'hostile or neutral',
         where: where(wowDir, n.spawns, 6, 5),
         givesQuests: values(n.questStarts).slice(0, 20).map((q) => brief(db, 'Quest', q)),
         takesQuests: values(n.questEnds).slice(0, 20).map((q) => brief(db, 'Quest', q)),
-        wowhead: wowhead('npc', id),
+        wowhead: wowhead(data, 'npc', id),
       };
     }),
   },
   {
     name: 'item_info',
-    description: 'An item from Questie\'s database: French and English names, item level, required level, which creatures drop it and where, which objects hold it, who sells it, the quests it starts or rewards, the quests it is for (given at their start, needed, to collect) with whether each is in the log or already handed in, its auction house price when TradeSkillMaster has one, and its Wowhead link. For an item the player has: what the game says of it (French name, stats, "Use:" and "Equip:" effects, description) and who has it, even when Questie lacks it. By ID or part of its name (French or English).',
+    description: 'An item from Questie\'s database: names in the game\'s language and in English, item level, required level, which creatures drop it and where, which objects hold it, who sells it, the quests it starts or rewards, the quests it is for (given at their start, needed, to collect) with whether each is in the log or already handed in, its auction house price when TradeSkillMaster has one, and its Wowhead link. For an item the player has: what the game says of it (its name, stats, "Use:" and "Equip:" effects, description) and who has it, even when Questie lacks it. By ID or part of its name (in the game\'s language or in English).',
     inputSchema: {
       type: 'object',
-      properties: { query: { type: 'string', description: 'The item\'s ID or part of its name (French or English).' } },
+      properties: { query: { type: 'string', description: 'The item\'s ID or part of its name (in the game\'s language or in English).' } },
       required: ['query'],
       additionalProperties: false,
     },
     run: lookup('Item', (db, wowDir, id, args, data) => {
       const it = db.record('Item', id);
       const prices = loadPrices(wowDir);
-      const noted = data.noCompanion ? undefined : notedItems(data.db).get(id);
-      const french = db.french('Item', id)[0];
+      const noted = data.noAddonData ? undefined : notedItems(data.db).get(id);
+      const own = db.localized('Item', id)[0];
       const quests = itemQuests(db, wowDir, data, id, it);
       return {
         id,
-        name: (typeof french === 'string' && french) || noted?.item.name || it.name,
+        name: (typeof own === 'string' && own) || noted?.item.name || it.name,
         nameEnglish: it.name,
         itemLevel: it.itemLevel,
         requiredLevel: it.requiredLevel,
@@ -299,7 +303,7 @@ export const LOOKUP_TOOLS = [
         usedFor: quests.filter((q) => q.role !== 'starts the quest'),
         inGame: inGame(noted),
         price: prices ? priceOf(prices, id) || undefined : undefined,
-        wowhead: wowhead('item', id),
+        wowhead: wowhead(data, 'item', id),
       };
     }),
   },
@@ -309,7 +313,7 @@ export const LOOKUP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        node: { type: 'string', description: 'Part of a node\'s name, French or English.' },
+        node: { type: 'string', description: 'Part of a node\'s name, in the game\'s language or in English.' },
         zone: { type: 'string', description: 'Part of a zone\'s name.' },
       },
       additionalProperties: false,
@@ -319,7 +323,7 @@ export const LOOKUP_TOOLS = [
       if (data.error) return data;
       const files = savedVariablesFiles(data.wowDir, 'GatherMate2', null);
       if (!files.length) return { error: 'No GatherMate2 data: the GatherMate2 addon records nodes as the player gathers.' };
-      const names = nodeNames(data.wowDir);
+      const names = nodeNames(data.wowDir, data.db?.game?.locale);
       const nodes = []; // { kind, node, zone, uiMapID, x, y }
       for (const f of files) {
         const globals = readSaved(f.file).globals;

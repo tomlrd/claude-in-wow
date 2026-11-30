@@ -11,8 +11,8 @@
 
 local addonName, ns = ...
 
-local abs, concat, format, gmatch, gsub, ipairs, match, max, pcall, strtrim, tonumber =
-    math.abs, table.concat, string.format, string.gmatch, string.gsub, ipairs, string.match, math.max, pcall, strtrim, tonumber
+local abs, concat, format, gmatch, ipairs, match, max, pcall, tonumber =
+    math.abs, table.concat, string.format, string.gmatch, ipairs, string.match, math.max, pcall, tonumber
 local L = ns.L
 
 local MOST = 12       -- steps
@@ -20,9 +20,7 @@ local NEAR = 1.5      -- percent of the zone's map: there
 
 local route -- { key, name, steps, at, before (the pin there was), away (the steps the player was seen away from) }
 
-local function Clean(text)
-    return strtrim((gsub(text or "", "[|%c]", "")))
-end
+local Clean = ns.Bare
 
 -- The steps of a route's lines: { { map, x, y, text, tip } }.
 function ns.ParseRoute(body)
@@ -50,9 +48,7 @@ function ns.RouteIs(key)
     return route ~= nil and route.key == key
 end
 
-local function Say(text)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. text)
-end
+local Say = ns.Say
 
 local function Refresh()
     ns.RenderClaude()
@@ -95,9 +91,9 @@ local function Show()
     route.away = {}
     Reached() -- where they are away from, for now
     if step.x then
-        ns.Game.Pin(step.map, step.x, step.y)
+        ns.PinOurs(step.map, step.x, step.y)
     else
-        ns.Game.ClearPin()
+        ns.PinBack(nil) -- none at this step
     end
     local text = format(L.ROUTE_STEP, route.at, #route.steps, step.text)
     ns.Game.Alert(step.tip and text .. "\n" .. step.tip or text)
@@ -108,7 +104,7 @@ end
 local function End()
     local before = route.before
     route = nil
-    if before then ns.Game.Pin(before.map, before.x, before.y) else ns.Game.ClearPin() end
+    ns.PinBack(before)
     Refresh()
 end
 
@@ -117,7 +113,6 @@ function ns.StartRoute(key, name, steps)
     if #steps == 0 then return nil end
     if route then End() end
     route = { key = key, name = name, steps = steps, at = 1, before = ns.Game.CurrentPin() }
-    ns.char.pinned = true -- a /reload takes ours away
     Show()
     return true
 end

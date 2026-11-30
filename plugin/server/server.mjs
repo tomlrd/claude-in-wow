@@ -14,8 +14,9 @@ const INSTRUCTIONS = 'Reads the player\'s World of Warcraft install (the version
   + 'notes at every reload or logout, or at a photo the player takes in game (/claude photo in the chat: '
   + 'no reload needed). Check its age; when the present matters, ask for a photo. Also the installed addons '
   + 'and their saved settings and data, and auction house prices from TradeSkillMaster\'s data. '
-  + 'Read-only: nothing here acts in the game, and saved files may only be changed with the game closed; '
-  + 'the only files it deletes are the addon\'s own photos in the Screenshots folder, once read and replaced.';
+  + 'Nothing here acts in the game. It writes only the addon\'s own files in the game folder (answers and signals '
+  + 'into the running game, its answer addons; its photos deleted once read and replaced), the clipboard and its '
+  + 'own state; other saved files may only be changed with the game closed.';
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -66,6 +67,10 @@ input.on('line', (line) => {
     message = JSON.parse(line);
   } catch {
     error(null, -32700, 'Parse error');
+    return;
+  }
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    error(null, -32600, 'Invalid Request');
     return;
   }
   try {

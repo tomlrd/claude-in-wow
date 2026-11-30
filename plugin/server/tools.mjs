@@ -1,26 +1,43 @@
 // The tools: what the assistant can ask about the player's game, addons and
-// auction house. All read-only.
+// auction house. They read; those marked readOnly: false also write, but only the
+// addon's own files in the game folder (answers and signals into the running game,
+// the slot addons), the clipboard, and the plugin's own state; none acts in the game.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ADDON_TOOLS } from './addon-tools.mjs';
 import { findFunctions } from './functions.mjs';
 import { answerMark, toClipboard } from './clipboard.mjs';
+import { sessionModel } from './session.mjs';
+import { freshen } from './fresh.mjs';
 import { deliver } from './deliver.mjs';
 import { check, setAutostart } from './autostart.mjs';
 import { running as silentRunning, start as silentStart, status as silentStatus, stop as silentStop } from './silent-mode.mjs';
-import { characters, chooseGame, findGames, fold, listScreenshots, loadData, NO_COMPANION, pickCharacter, screenshotsDir, questsDone } from './game.mjs';
+import { characters, chooseGame, findGames, fold, listScreenshots, loadData, NO_ADDON_DATA, pickCharacter, screenshotsDir, questsDone } from './game.mjs';
 import { LOOKUP_TOOLS } from './lookup-tools.mjs';
-import { ADDON_TOOL_NAMES, ADDONS_ENV } from './modules.mjs';
+import { ADDON_TOOL_NAMES, ADDONS_ENV, NOT_IN_SILENT_MODE, SILENT_ENV } from './modules.mjs';
 import { STRING_TOOLS } from './string-tools.mjs';
-import { say } from './said.mjs';
-import { undoUpdate } from './updates.mjs';
-import { questionsAfter } from './photo.mjs';
+import { say, toSpare } from './said.mjs';
+import { gameRunning, undoUpdate } from './updates.mjs';
+import { newestOf, ONE_PAGE_MS, questionsAfter, waitForPhoto } from './photo.mjs';
 import { PRICE_TOOLS } from './price-tools.mjs';
+import { TOPICS } from './questions.mjs';
 import { setSlots } from './slots.mjs';
 import { capped, itemFacts, money, when } from './util.mjs';
 
 const MAX_TEXT = 40000;
+const MAX_READS = 20;        // expressions in one asking, as the addon takes them
+const READ_WAIT_MS = 25e3;   // topics may wait for the server a few seconds
+// the topics a question clicked may read, but the chat: other players' words come into a
+// session only by the player's click
+const READ_TOPICS = TOPICS.filter((name) => name !== 'chat');
+
+// Waits for what the game read for a read_game asking (its id), carried by a photo:
+// { id, read } or { id, refused }, or null past the wait.
+function readsCame(wowDir, id, ms = READ_WAIT_MS) {
+  const dir = screenshotsDir(wowDir);
+  return waitForPhoto(dir, () => newestOf(dir, (photo) => (Array.isArray(photo.reads) ? photo.reads.filter((reads) => reads?.id === id) : []), 'id'), ms, ONE_PAGE_MS);
+}
 
 const characterArg = {
   type: 'string',
@@ -37,7 +54,7 @@ function listenCommand(after, hours = 4) {
 function context(args) {
   const data = loadData();
   if (data.error) return { error: data.error };
-  if (data.noCompanion) return { error: NO_COMPANION };
+  if (data.noAddonData) return { error: NO_ADDON_DATA };
   const picked = pickCharacter(data.db, args.character);
   if (!picked) {
     const names = characters(data.db).map((c) => c.key);
@@ -79,6 +96,7 @@ const TOOLS = [
   {
     name: 'game_state',
     description: 'Snapshot of the player\'s World of Warcraft character, noted by the claude-in-wow addon at the last reload or logout, or by a photo the player took in game (/claude photo in the chat), whichever is newer: who, where (zone, subzone, map and coordinates in %, instance), group, professions, money, XP, equipped items, bag space, counts of quests (and of quests left out under folded headers) and Lua errors. Says how old the snapshot is. Call it first for any question about the player\'s game.',
+    readOnly: false, // as the other tools reading the character: may ask the game for a photo (fresh.mjs)
     inputSchema: { type: 'object', properties: { character: characterArg }, additionalProperties: false },
     run(args) {
       const ctx = context(args);
@@ -140,6 +158,7 @@ const TOOLS = [
   {
     name: 'silent_mode',
     description: 'The silent mode: Claude answers the questions sent from the game\'s Claude window with no conversation open. A hidden program waits for each question, asks Claude Code without a window (claude -p, the player\'s own account or API key, these tools), and puts the answer in the game\'s window, or in the clipboard with a sound when it cannot show by itself, for the player to paste with Ctrl+V. It keeps one Claude conversation per conversation of the game\'s window. Actions: start (when the player asks for the silent mode, "mode silencieux"), stop, status, check (what the answers need: Claude Code, its sign-in or the player\'s API key, with the commands the player types themselves to give or remove one - never ask for it nor run them -, the game, the addon, the answer addons), game (where World of Warcraft is, when it was not found: folder, as the player says it), undo_update (the addon as it was before its last update from GitHub, the game closed: only when the player asks), autostart and no_autostart (starting with Windows: only when the player asks for it; it puts a small script in their Startup folder). It runs until stopped, and starts again by itself when a Claude session opens these tools after the computer restarted; each answer uses the player\'s usage like a message, or is paid by use with an API key.',
+    readOnly: false,
     inputSchema: {
       type: 'object',
       properties: {
@@ -163,6 +182,7 @@ const TOOLS = [
   {
     name: 'answer_to_game',
     description: 'Answers a question sent from the game: your answer shows in the game\'s Claude window when the question asks for that (the player\'s setting); when it cannot show by itself, it goes in the system clipboard instead (replacing what the player had there), for them to paste it with Ctrl+V, with a short sound. Pass the answer exactly as you wrote it, Markdown and marks block included. With asked in place of question: what the player said in this conversation itself, shown in the game with your answer.',
+    readOnly: false,
     inputSchema: {
       type: 'object',
       properties: {
@@ -181,7 +201,7 @@ const TOOLS = [
       const fromGame = Number.isFinite(args.question);
       if (!fromGame && String(args.asked || '').trim()) ({ text, delivered, left } = say(args.asked, text, args.sound !== false));
       if (fromGame) {
-        text = `${answerMark(args.question)}\n\n${text}`;
+        text = `${answerMark(args.question, sessionModel())}\n\n${text}`;
         const games = findGames().map((wowDir) => ({ wowDir, asked: questionsAfter(screenshotsDir(wowDir), args.question - 1).find(({ at }) => at === args.question) }));
         const { wowDir, asked } = games.find((game) => game.asked) || {};
         if (asked) {
@@ -199,6 +219,35 @@ const TOOLS = [
         tell: delivered ? 'The answer shows in the game\'s Claude window by itself (the clipboard is left as it was).'
           : 'The answer is in the clipboard: the player presses Ctrl+V in the game\'s Claude window.',
       };
+    },
+  },
+  {
+    name: 'read_game',
+    description: 'Reads in the running game what the snapshot and the other tools do not hold, at once, with no click of the player: topics (guild, friends, reputations, talents, spells, stats, recipes of the profession window open, lockouts...) and calls of the game\'s functions that only read (game_functions finds them), such as IsSpellKnown(18629) for a recipe or a spell learned, C_Reputation.GetFactionDataByIndex(1..40), GetBindLocation(). Use it whenever an answer depends on something of the game you would otherwise guess. It works while a Claude session the player sees answers the game, with what is said there shown in the game (and the player\'s setting that lets the game be read); otherwise propose the question with its read for the player to click (modules/50-questions.md).',
+    readOnly: false,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topics: { type: 'array', items: { type: 'string', enum: READ_TOPICS }, maxItems: 6, description: 'Topics to read, as for a question clicked (not the chat: other players\' words come in only by the player\'s click).' },
+        reads: { type: 'array', items: { type: 'string' }, maxItems: MAX_READS, description: 'Calls of functions that only read, one each, as in a question\'s read: arguments are numbers, texts, true, false, nil, Enum values or other calls; 1..40 calls once for each number, each(...) once for each element of a list; then .field or [index].' },
+      },
+      additionalProperties: false,
+    },
+    async run(args) {
+      const topics = (Array.isArray(args.topics) ? args.topics : []).filter((name) => READ_TOPICS.includes(name));
+      const reads = (Array.isArray(args.reads) ? args.reads : []).map((read) => String(read).trim()).filter((read) => read && !/[\r\n]/.test(read)).slice(0, MAX_READS);
+      if (!topics.length && !reads.length) return { error: 'Nothing to read: give topics or reads.' };
+      if (!gameRunning()) return { error: 'The game is closed: nothing can be read in it now.' };
+      const id = Date.now();
+      const text = [`[claude-in-wow lis ${id}]`, topics.length ? `topics ${topics.join(' ')}` : null, ...reads].filter(Boolean).join('\n');
+      const sent = toSpare(text, false);
+      if (!sent.delivered) {
+        return { error: 'The game could not be asked: it can while a Claude session the player sees answers it, with what is said there shown in the game, and a place is left for it (the player\'s next question or photo gives more). Propose the question with its read for the player to click instead.' };
+      }
+      const found = await readsCame(sent.game, id);
+      if (!found) return { error: `Asked, but nothing came back within ${READ_WAIT_MS / 1000} s (in combat, a loading screen, or the game busy: it comes once out of combat). Try again in a moment.` };
+      if (found.refused) return { error: 'The player chose not to let the game be read beyond the photo (their setting "Do not read more than the photo"): say so, and answer with what is known.' };
+      return { read: found.read, placesLeft: sent.left };
     },
   },
   {
@@ -220,6 +269,7 @@ const TOOLS = [
   {
     name: 'quests',
     description: 'The quest log of the snapshot: each quest with its ID, level, zone header, dungeon or group tag, objectives (done, have/need) and whether it is complete or ready to hand in. Says when quests under a header folded in the game\'s log are left out.',
+    readOnly: false,
     inputSchema: {
       type: 'object',
       properties: {
@@ -252,6 +302,7 @@ const TOOLS = [
   {
     name: 'find_item',
     description: 'Finds an item by part of its name or by item ID in every character\'s bags, bank and equipped items, and in the account bank. The bank is only known as it was when last opened (its date is given).',
+    readOnly: false,
     inputSchema: {
       type: 'object',
       properties: {
@@ -290,6 +341,7 @@ const TOOLS = [
   {
     name: 'inventory',
     description: 'Everything in the character\'s bags, bank (as last opened) or account bank, added up by item, or the equipped items with durability. Each item with what its tooltip says (gear stats, "Use:" and "Equip:" effects, description) and, in the bags, the mark the player pasted from the assistant (sell, destroy, bank...).',
+    readOnly: false,
     inputSchema: {
       type: 'object',
       properties: {
@@ -367,18 +419,24 @@ const TOOLS = [
   ...STRING_TOOLS,
 ];
 
+// Each tool with what it does: readOnly false, it writes (the addon's own files, the
+// clipboard, the plugin's own state); openWorld, it asks the web.
 export function listTools() {
-  return TOOLS.map(({ name, description, inputSchema, readOnly }) => ({
+  return TOOLS.map(({ name, description, inputSchema, readOnly, openWorld = false }) => ({
     name,
     description,
     inputSchema,
     annotations: readOnly === false
-      ? { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-      : { readOnlyHint: true, openWorldHint: false },
+      ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: openWorld }
+      : { readOnlyHint: true, openWorldHint: openWorld },
   }));
 }
 
 const REFUSED = "This question does not let you look in the player's addons: use the game's own data, the web, or what you know; or propose it as a question naming the addon.";
+const NOT_SILENT = 'Not in the silent mode: no one is there to see it. Answer with what the other tools read; propose a question for the player to click when the game must be read.';
+
+// The tools that read the character: the game as it is now, asked for when what is noted is old.
+const FRESH_TOOLS = new Set(['game_state', 'quests', 'inventory', 'find_item']);
 
 export async function callTool(name, args) {
   const tool = TOOLS.find((t) => t.name === name);
@@ -386,8 +444,13 @@ export async function callTool(name, args) {
   if (process.env[ADDONS_ENV] === 'no' && ADDON_TOOL_NAMES.has(name)) {
     return { isError: true, content: [{ type: 'text', text: REFUSED }] };
   }
+  if (process.env[SILENT_ENV] && NOT_IN_SILENT_MODE.has(name)) {
+    return { isError: true, content: [{ type: 'text', text: NOT_SILENT }] };
+  }
   try {
+    const fresh = FRESH_TOOLS.has(name) ? await freshen() : null;
     const result = await tool.run(args || {});
+    if (fresh && result && typeof result === 'object' && !result.error) result.photo = fresh;
     const isError = Boolean(result && result.error && Object.keys(result).length <= 2);
     return { isError, content: [{ type: 'text', text: capped(JSON.stringify(result, null, 1), MAX_TEXT) }] };
   } catch (err) {

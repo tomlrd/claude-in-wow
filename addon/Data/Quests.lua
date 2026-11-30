@@ -21,10 +21,6 @@ local function Objectives(questID)
     return list
 end
 
-local function Tag(questID)
-    return Game.QuestTag(questID)
-end
-
 -- The quests handed in, by number: the game's own list, at a reload or a logout
 -- only (long, so never in a photo). The game no longer gives it as you leave: it is
 -- read when you enter, and each quest handed in is added.
@@ -72,7 +68,7 @@ ns.AddCollector("quests", function(char)
                         level = info.level,
                         zone = header,
                         group = (info.suggestedGroup or 0) > 0 and info.suggestedGroup or nil,
-                        tag = Tag(questID),
+                        tag = Game.QuestTag(questID),
                         complete = Game.QuestComplete(questID) or nil,
                         ready = Game.QuestReady(questID) or nil,
                         failed = Game.QuestFailed(questID) or nil,
@@ -87,3 +83,17 @@ ns.AddCollector("quests", function(char)
     local notListed = (questsInLog or 0) - seen
     char.questsNotListed = notListed > 0 and notListed or nil
 end)
+
+-- The quests of the log as the snapshot lists them, and how many are complete
+-- (StatusBars.lua).
+function ns.QuestCounts()
+    local Try, count, ready = ns.Try, 0, 0
+    for index = 1, Try(Game.QuestLines) or 0 do
+        local info = Try(Game.QuestLine, index)
+        if info and not info.isHeader and not info.isHidden then
+            count = count + 1
+            if Try(Game.QuestComplete, info.questID) then ready = ready + 1 end
+        end
+    end
+    return count, ready
+end

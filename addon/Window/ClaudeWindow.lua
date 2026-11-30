@@ -1,8 +1,8 @@
 -- claude-in-wow: the Claude window, in claude.ai's look (Theme.lua),
 -- opened by the minimap button (MinimapButton.lua). An addon cannot reach
 -- Claude, so the conversation goes this way:
---   Your question goes in a photo with the game state (Photo.lua): Claude,
---   listening in its app (the plugin's listen tool), reads it at once. When
+--   Your question goes in a photo with the game state (Photo.lua): Claude reads
+--   it at once (the plugin's silent mode, or a session listening). When
 --   no photo can be taken (in combat), or on a click on the question's note,
 --   the window shows the question prepared with what Claude needs to know of
 --   the game (Ask.lua), selected above the box you write in: Ctrl+C copies it
@@ -12,16 +12,20 @@
 --   and shown as Claude shows it (Markdown.lua). A marks block in it gets a button that
 --   puts the marks on your bags (Marks.lua).
 -- Several conversations, as tabs under the header, kept per character with
--- their last 40 messages. Whatever the tab, the silent mode answers in one
--- Claude session (silent.mjs in the plugin); the settings can start a new one.
+-- their last 40 messages. By default the silent mode answers, whatever the tab, in one
+-- Claude session (silent.mjs in the plugin); the settings can start a new one, or have
+-- a session the player sees answer instead (the setting "answerBy").
 -- Under each answer, the model that gave it, its effort and the tokens it
 -- took; by the button that sends, the model and the effort to ask (one for all
--- the conversations, as their session is).
+-- the conversations, as their session is), or, with a session the player sees, that
+-- session's own, as its last answer said them.
 --   ns.char.chat = { tabs = { { messages = { { role = "you"|"claude", text, at, state, kind,
---     sentAt, received, lost, answered, applied, model, effort, tokens, cached, signal, slot, ready, done } }, unread } },
+--     sentAt, received, lost, answered, applied, model, effort, tokens, cached, detail, price,
+--     signal, slot, ready, done, said } }, unread } },
 --     current = 1,
 --     done = { question times } }: done, answered or closed, whatever became of their tab
 --   ns.db.claudeStatus = { session, questions, seconds, tokens, model, at }: what the last answer said of the session
+--   ns.db.sessionModel = { model, effort }: those of the session the player sees, as its last answer said them
 -- Its place and size: ns.db.claude = { left, top, width, height }.
 
 local addonName, ns = ...
@@ -45,12 +49,12 @@ local PASTE_SIZE = 40     -- characters arriving at once: a paste
 local UI_SIZE = 13
 local FOLD_OVER, FOLD_TO = 5, 3 -- a code block longer than so many lines shows so few until it is clicked
 
-local updateBadge
+local versions
 local frame, title, scroll, content, empty, composer, input, placeholder, sendButton, plus, modelPicker, effortPicker, menu, strip, stripBox
-local gear, settingsArea, settingsPage, nextButton, tabStrip, plusTab, thinking
+local gear, settingsArea, settingsPage, nextButton, tabStrip, plusTab, thinking, photoButton
 local tabButtons = {}
 local thinkTicker
-local HideStrip, Notice -- below
+local HideStrip, Notice, stripMessage -- below
 local settingsShown = false
 local widgets = {}
 local prepared = setmetatable({}, { __mode = "k" }) -- message -> the text to copy, this session
@@ -85,13 +89,24 @@ local function Messages()
     return tab and tab.messages or {}
 end
 
+-- Every message of every conversation: for message, tabIndex, tab, index in EachMessage().
+local function EachMessage()
+    local chat = Chat()
+    local tabs, tabIndex, index = chat and chat.tabs or {}, 1, 0
+    return function()
+        while tabs[tabIndex] do
+            index = index + 1
+            local message = tabs[tabIndex].messages[index]
+            if message then return message, tabIndex, tabs[tabIndex], index end
+            tabIndex, index = tabIndex + 1, 0
+        end
+    end
+end
+
 -- The question sent at a time, in any conversation: the message, its tab's number, its tab.
 local function QuestionAt(at)
-    local chat = Chat()
-    for index, tab in ipairs(chat and chat.tabs or {}) do
-        for _, message in ipairs(tab.messages) do
-            if message.role == "you" and message.at == at then return message, index, tab end
-        end
+    for message, index, tab in EachMessage() do
+        if message.role == "you" and message.at == at then return message, index, tab end
     end
 end
 
@@ -120,25 +135,37 @@ local function Pending(tab)
     end
 end
 
+-- A conversation's dot: "clay" while a question waits for its answer, "accent" for an
+-- answer not seen yet, nil otherwise.
+local function TabDot(tab)
+    return Pending(tab) and "clay" or tab.unread and "accent" or nil
+end
+
+-- The dot of the button that opens the window, as the conversations' own.
+function ns.ChatDot()
+    local chat, dot = Chat(), nil
+    for _, tab in ipairs(chat and chat.tabs or {}) do
+        local own = TabDot(tab)
+        if own == "clay" then return own end
+        dot = dot or own
+    end
+    return dot
+end
+
 -- The questions sent and not answered yet, in every conversation.
 function ns.WaitingQuestions()
-    local chat, waiting = Chat(), {}
-    for _, tab in ipairs(chat and chat.tabs or {}) do
-        for _, message in ipairs(tab.messages) do
-            if message.role == "you" and not message.answered and (message.state == "sent" or message.state == "sending") then
-                waiting[#waiting + 1] = message
-            end
+    local waiting = {}
+    for message in EachMessage() do
+        if message.role == "you" and not message.answered and (message.state == "sent" or message.state == "sending") then
+            waiting[#waiting + 1] = message
         end
     end
     return waiting
 end
 
 local function AlreadyShown(text)
-    local chat = Chat()
-    for _, tab in ipairs(chat and chat.tabs or {}) do
-        for _, message in ipairs(tab.messages) do
-            if message.role == "claude" and message.text == text then return true end
-        end
+    for message in EachMessage() do
+        if message.role == "claude" and message.text == text then return true end
     end
     return false
 end
@@ -152,6 +179,20 @@ local function NoteDone(question)
     while #chat.done > 30 or chat.done[1] and time() - chat.done[1] > 2 * 3600 do tremove(chat.done, 1) end
 end
 
+-- A question or an answer taken out of its conversation (its button, module "deleteButtons"):
+-- only what the window shows; Claude's session keeps what was said.
+local function DeleteMessage(message)
+    for other, _, tab, index in EachMessage() do
+        if other == message then
+            tremove(tab.messages, index)
+            if message.role == "you" then NoteDone(message) end
+            if stripMessage == message then HideStrip() end
+            GameTooltip:Hide()
+            return ns.RenderClaude()
+        end
+    end
+end
+
 -- Those questions, for the plugin to forget their answers.
 local function Answered()
     local chat, ids, seen = Chat(), {}, {}
@@ -161,10 +202,8 @@ local function Answered()
         ids[#ids + 1] = at
     end
     for _, at in ipairs(chat and chat.done or {}) do Add(at) end
-    for _, tab in ipairs(chat and chat.tabs or {}) do
-        for _, message in ipairs(tab.messages) do
-            if message.role == "you" and message.answered then Add(message.at) end
-        end
+    for message in EachMessage() do
+        if message.role == "you" and message.answered then Add(message.at) end
     end
     return ids
 end
@@ -268,6 +307,9 @@ local MAKE = {
     end,
     rule = function(widget) return T.Line(widget) end,
     bar = function(widget) return T.Line(widget, "borderStrong") end,
+    sourcesTitle = function(widget) return T.Text(widget, "sans", 11, "muted") end,
+    -- a web page the answer rests on: a click gives its address to copy
+    source = function(widget) return T.LinkPill(widget) end,
 }
 
 -- A block's look: points over the answers' size (Look.lua), colour, space above it.
@@ -285,9 +327,7 @@ local HEADING_GROWTH = { 5, 3, 1 } -- "#", "##", "###" and deeper: points over t
 -- Links to the game (Markdown.lua): tooltips and clicks
 ----------------------------------------------------------------------
 
-local function Say(text)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. text)
-end
+local Say = ns.Say
 
 function ns.MapName(map)
     local info = map and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(map)
@@ -299,10 +339,24 @@ local function InsertInChat(link)
     if link and insert then insert(link) end
 end
 
+-- A pin of ours there, followed on screen: noted, for the next login to take it away
+-- (Route.lua). True when it is set.
+function ns.PinOurs(map, x, y)
+    local pinned = ns.Game.Pin(map, x, y)
+    if pinned and ns.char then ns.char.pinned = true end
+    return pinned
+end
+
+-- The player's own pin back ({ map, x, y }), or none: ours is gone.
+function ns.PinBack(before)
+    if before then ns.Game.Pin(before.map, before.x, before.y) else ns.Game.ClearPin() end
+    if ns.char then ns.char.pinned = nil end
+end
+
 -- A pin there, followed on screen, and the map open on it; not the map in
 -- combat (the game keeps it for itself then). True when the pin is set.
 function ns.ShowOnMap(map, x, y)
-    local pinned = x and y and ns.Game.Pin(map, x, y) or false
+    local pinned = x and y and ns.PinOurs(map, x, y) or false
     if InCombatLockdown() then
         Say(L.MAP_COMBAT)
     else
@@ -405,8 +459,9 @@ end
 
 local Show -- below
 
--- Claude's answer: its blocks, the marks button, what it took (the model, the
--- tokens), the spark under the last one.
+-- Claude's answer: its blocks, how Claude came to it (folded), the web pages it rests
+-- on, the marks button, the buttons it proposes, what it took (the model, the tokens),
+-- the buttons that copy and delete it, the spark under the last one.
 local function LayoutClaude(widget, message, width, isLast)
     local margin = ns.ConversationMargins()
     local left = margin + 4
@@ -414,7 +469,7 @@ local function LayoutClaude(widget, message, width, isLast)
     local face, titles, base = ns.AnswerLook()
     local dot, digits = floor(base * 16 / 14 + 0.5), floor(base * 22 / 14 + 0.5) -- a list's marks
     local y = 0
-    local buttons, shown, why = ns.ButtonsBlock(message.text)
+    local buttons, shown, why, sources = ns.ButtonsBlock(message.text)
     local last -- the block before
     for index, block in ipairs(ns.Markdown(shown)) do
         local style = STYLE[block.kind]
@@ -489,6 +544,22 @@ local function LayoutClaude(widget, message, width, isLast)
         end
     end
 
+    -- the web pages it rests on, as badges: a click gives the address to copy
+    if sources then
+        local title = Acquire(widget, "sourcesTitle", MAKE.sourcesTitle)
+        title:SetText(L.SOURCES)
+        title:SetPoint("TOPLEFT", left, -y - 14 - 4)
+        local x, row = left + T.TextWidth(title) + 8, 0
+        for _, source in ipairs(sources) do
+            local pill = Acquire(widget, "source", MAKE.source)
+            pill:SetSource(source)
+            if x > left and x + pill:GetWidth() > right then x, row = left, row + 1 end
+            pill:SetPoint("TOPLEFT", x, -y - 14 - row * 26)
+            x = x + pill:GetWidth() + 6
+        end
+        y = y + 14 + (row + 1) * 26 - 6
+    end
+
     local block, count = ns.MarksBlock(shown)
     widget.marksChip:SetShown(block ~= nil)
     if block then
@@ -524,13 +595,19 @@ local function LayoutClaude(widget, message, width, isLast)
     widget.copy:ClearAllPoints()
     widget.copy:SetPoint("TOPRIGHT", widget, "TOPLEFT", right + 6, -y - (isLast and 11 or 5))
     widget.copy:Show()
+    local deleting = ns.On("deleteButtons")
+    if deleting then
+        widget.delete.message = message
+        widget.delete:SetPoint("RIGHT", widget.copy, "LEFT", -2, 0)
+        widget.delete:Show()
+    end
     local took = ns.AnswerNote(message)
     widget.took:SetShown(took ~= nil)
     widget.tookOver:SetShown(took ~= nil and message.detail ~= nil)
     widget.tookOver.answer = message
     if took then
         local x = isLast and left + 18 + 8 or left
-        widget.took:SetWidth(right - x - 30)
+        widget.took:SetWidth(right - x - 30 - (deleting and widget.delete:GetWidth() + 2 or 0)) -- clear of the buttons
         widget.took:SetText(took)
         widget.took:ClearAllPoints()
         widget.took:SetPoint("TOPLEFT", x, -y - (isLast and 17 or 10))
@@ -571,12 +648,17 @@ local function LayoutYou(widget, message, width)
         widget.note.message = message
         height = height + 24
     end
+    if ns.On("deleteButtons") then
+        widget.delete.message = message
+        widget.delete:SetPoint("TOPRIGHT", widget.bubble, "TOPLEFT", -4, -4)
+        widget.delete:Show()
+    end
     return height
 end
 
 local function NewWidget(index)
     local widget = CreateFrame("Frame", nil, content)
-    widget.pools, widget.used = { text = {}, marker = {}, code = {}, rule = {}, bar = {}, button = {} }, {}
+    widget.pools, widget.used = { text = {}, marker = {}, code = {}, rule = {}, bar = {}, button = {}, sourcesTitle = {}, source = {} }, {}
     -- the links in its texts
     widget:SetHyperlinksEnabled(true)
     widget:SetScript("OnHyperlinkEnter", LinkEnter)
@@ -624,6 +706,7 @@ local function NewWidget(index)
     end)
     widget.marksChip:HookScript("OnLeave", GameTooltip_Hide)
     widget.copy = T.IconButton(widget, "Copy", 12, L.COPY_ANSWER, function(self) ns.CopyText(ns.PlainOf(self:GetParent().texts), L.COPY_TEXT) end)
+    widget.delete = T.IconButton(widget, "Trash", 12, L.DELETE_MESSAGE, function(self) DeleteMessage(self.message) end)
     widget.spark = T.Logo(widget, 18)
     widget.took = T.Text(widget, "sans", 11, "muted")
     widget.tookOver = CreateFrame("Frame", nil, widget)
@@ -631,6 +714,7 @@ local function NewWidget(index)
     widget.tookOver:EnableMouse(true)
     widget.tookOver:SetScript("OnEnter", function(self) ns.ShowAnswerDetail(self, self.answer) end)
     widget.tookOver:SetScript("OnLeave", GameTooltip_Hide)
+    widget.delete:SetFrameLevel(widget.tookOver:GetFrameLevel() + 1) -- clicked, not hovered over
 
     widgets[index] = widget
     return widget
@@ -640,6 +724,8 @@ local function Layout(widget, message, width, isLast)
     ReleaseAll(widget)
     widget.texts = {}
     widget.copy:Hide()
+    widget.delete:Hide()
+    widget.delete:ClearAllPoints()
     widget.bubble:Hide()
     widget.note:Hide()
     widget.marksChip:Hide()
@@ -725,10 +811,25 @@ local function UpdatePlaceholder()
     sendButton:SetAlpha(ready and 1 or 0.45)
 end
 
+-- The pickers: the silent mode's model and effort, or, when a session the player
+-- sees answers, that session's as its last answer said them (changed there).
 local function UpdateContext()
     ns.UpdateBars(not settingsShown)
-    modelPicker:SetLabel(ns.ChoiceLabel("model"))
-    effortPicker:SetLabel(ns.db.options.effort == "default" and L.EFFORT or ns.ChoiceLabel("effort"))
+    local session = ns.BySession() and (ns.db.sessionModel or {})
+    for _, picker in ipairs({ modelPicker, effortPicker }) do picker.arrow:SetShown(not session) end
+    modelPicker.tooltip = session and L.PICKED_SESSION_TIP or L.MODEL_TIP
+    effortPicker.tooltip = session and L.PICKED_SESSION_TIP or L.EFFORT_TIP
+    if session then
+        modelPicker:SetLabel(session.model and ns.ModelName(session.model) or L.PICKED_SESSION)
+        effortPicker:SetLabel(session.effort and (L.EFFORTS[session.effort] or session.effort) or "")
+    else
+        modelPicker:SetLabel(ns.ChoiceLabel("model"))
+        effortPicker:SetLabel(ns.db.options.effort == "default" and L.EFFORT or ns.ChoiceLabel("effort"))
+    end
+    local effortShown = not session or session.effort ~= nil
+    effortPicker:SetShown(effortShown)
+    modelPicker:ClearAllPoints()
+    modelPicker:SetPoint("RIGHT", effortShown and effortPicker or sendButton, "LEFT", effortShown and 0 or -6, 0)
 end
 
 -- The conversation's next step, for the button over the box you write in:
@@ -798,16 +899,22 @@ local function ShowTab(index)
     input:SetFocus()
 end
 
--- Closes a conversation; the last one closed leaves a fresh one. The Claude
--- session is not touched.
-local function CloseTab(index)
+-- A conversation taken away, its questions' answers no longer wanted.
+local function RemoveTab(index)
     local chat = Chat()
     for _, message in ipairs(chat.tabs[index].messages) do
         if message.role == "you" then NoteDone(message) end
     end
     tremove(chat.tabs, index)
-    if #chat.tabs == 0 then chat.tabs[1] = { messages = {} } end
     if chat.current > index then chat.current = chat.current - 1 end
+end
+
+-- Closes a conversation; the last one closed leaves a fresh one. The Claude
+-- session is not touched.
+local function CloseTab(index)
+    local chat = Chat()
+    RemoveTab(index)
+    if #chat.tabs == 0 then chat.tabs[1] = { messages = {} } end
     if chat.current > #chat.tabs then chat.current = #chat.tabs end
     HideStrip()
     pasteMode = false
@@ -822,7 +929,7 @@ local function NewTab()
     if #chat.tabs >= MAX_TABS then
         for index, tab in ipairs(chat.tabs) do
             if index ~= chat.current and not Pending(tab) then
-                tremove(chat.tabs, index)
+                RemoveTab(index)
                 break
             end
         end
@@ -872,7 +979,7 @@ local function RenderTabs()
         button:SetWidth(width)
         button:ClearAllPoints()
         button:SetPoint("LEFT", 12 + (index - 1) * (width + 4), 0)
-        local dot = Pending(tab) and "clay" or tab.unread and "accent"
+        local dot = TabDot(tab)
         button.dot:SetShown(dot and true or false)
         if dot then button.dot:SetVertexColor(T.Color(dot)) end
         button.label:ClearAllPoints()
@@ -960,27 +1067,25 @@ local function ShowSettings(on)
     if settingsShown then input:ClearFocus() end
 end
 
--- The badge after the title, while there is an update (Updates.lua).
-local function RefreshBadge()
-    local label = ns.UpdateBadge()
-    updateBadge:SetShown(label ~= nil)
-    if not label then return end
-    updateBadge.label:SetText(label)
-    updateBadge:SetSize(T.TextWidth(updateBadge.label) + 16, 18)
-    updateBadge:ClearAllPoints()
-    updateBadge:SetPoint("LEFT", title, "LEFT", T.TextWidth(title) + 10, 0)
+-- The addon's and the plugin's versions after the title, lit when one is out (Updates.lua).
+local function RefreshVersions()
+    versions.line:SetText((ns.VersionLine()))
+    versions:SetSize(T.TextWidth(versions.line) + 12, 22)
+    versions:ClearAllPoints()
+    versions:SetPoint("LEFT", title, "LEFT", T.TextWidth(title) + 6, 0)
 end
 
 -- Lays the conversation out again; to its end when asked.
 function ns.RenderClaude(toEnd)
+    if frame and frame:IsShown() and not settingsShown and CurrentTab() then CurrentTab().unread = nil end
+    ns.UpdateOpenButton()
     if not frame or not frame:IsShown() then return end
-    if not settingsShown and CurrentTab() then CurrentTab().unread = nil end
     RenderTabs()
     LayoutBottom()
     UpdateContext()
     if settingsShown then
         title:SetText(L.SETTINGS)
-        RefreshBadge()
+        RefreshVersions()
         nextButton:Hide()
         thinking:Hide()
         StopThinking()
@@ -991,7 +1096,7 @@ function ns.RenderClaude(toEnd)
     local width, view = scroll:GetWidth() or WIDTH, scroll:GetHeight() or 0
     content:SetWidth(width)
     title:SetText("Claude in WoW")
-    RefreshBadge()
+    RefreshVersions()
     local nextRoom = UpdateNextStep()
 
     empty:SetShown(#messages == 0)
@@ -1032,8 +1137,6 @@ end
 ----------------------------------------------------------------------
 -- Copying a question
 ----------------------------------------------------------------------
-
-local stripMessage
 
 function HideStrip()
     if not strip or not strip:IsShown() then return end
@@ -1115,15 +1218,18 @@ function Notice(text)
 end
 
 -- What an answer's mark says of the silent mode's session, kept for the
--- settings and the line under the box; the answer's time in seconds, the model
+-- settings and the line under the box, or of the session the player sees (its model
+-- and effort, for the pickers); the answer's time in seconds, the model
 -- that gave it, the tokens it took and, of them, those read again from the
--- cache, and where they went, if told. picked: the model asked, nil for the
--- default.
+-- cache, where they went, if told, its price and its effort. picked: the model asked,
+-- nil for the default.
 local function NoteStatus(extra, picked)
     local session = match(extra, "session=(%w+)")
     local seconds = tonumber(match(extra, " s=(%d+)"))
-    local model = match(extra, " m=([%w%.%-]+)")
-    if model then ns.NoteModel(model, picked) end
+    local model, effort = match(extra, " m=([%w%.%-]+)"), match(extra, " e=(%a+)")
+    if model then ns.NoteModel(model, picked or not session) end
+    if model and not session then ns.db.sessionModel = { model = model, effort = effort } end
+    ns.NotePluginVersion(match(extra, " v=([%d%.]+)"))
     local price = ns.NotePlan(extra)
     ns.db.claudeLanguage = match(extra, " l=(%l%l)") or ns.db.claudeLanguage
     if session then
@@ -1137,7 +1243,7 @@ local function NoteStatus(extra, picked)
         detail = detail or {}
         detail[#detail + 1] = tonumber(tokens)
     end
-    return seconds, model, tonumber(match(extra, " t=(%d+)")), tonumber(match(extra, " r=(%d+)")), detail, price
+    return seconds, model, tonumber(match(extra, " t=(%d+)")), tonumber(match(extra, " r=(%d+)")), detail, price, effort
 end
 
 -- A pasted text: Claude's answer. An answer copied by the silent mode or
@@ -1179,10 +1285,10 @@ local function TakeMarked(parts, byItself)
             already = already + 1
         elseif question and part.text ~= "" then
             question.answered = true
-            local seconds, model, tokens, cached, detail, price = NoteStatus(part.extra, question.model)
+            local seconds, model, tokens, cached, detail, price, effort = NoteStatus(part.extra, question.model)
             if seconds or question.sentAt then NoteAnswerTime(question.kind or "free", seconds or time() - question.sentAt) end
             local answer = AddMessage({
-                role = "claude", text = part.text, model = model, effort = question.effort, tokens = tokens, cached = cached, detail = detail, price = price,
+                role = "claude", text = part.text, model = model, effort = effort or question.effort, tokens = tokens, cached = cached, detail = detail, price = price,
             }, tab)
             ns.NoteUsage(question.text, answer, seconds)
             taken, lastTab = taken + 1, tabIndex
@@ -1193,7 +1299,7 @@ local function TakeMarked(parts, byItself)
     if byItself then
         if taken > 0 and shownHere then pasteMode = false end
         if taken > 0 and not (frame and frame:IsShown()) then
-            DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. L.ANSWER_CAME)
+            Say(L.ANSWER_CAME)
         end
         return ns.RenderClaude(shownHere)
     end
@@ -1207,16 +1313,14 @@ end
 -- What the player said to Claude outside the game, and its answer: in the conversation
 -- shown, or another when it waits for an answer. True for a text of that kind.
 local function TakeSaid(text, byItself)
-    local id, asked, answer = match(text, "^%s*%[claude%-in%-wow dit (%d+)%]%s*\n(.-)\n%[claude%-in%-wow réponse %d+[^%]]*%]%s*\n(.*)$")
+    local id, asked, extra, answer = match(text, "^%s*%[claude%-in%-wow dit (%d+)%]%s*\n(.-)\n%[claude%-in%-wow réponse %d+([^%]]*)%]%s*\n(.*)$")
     if not id then return false end
     id = tonumber(id)
     local chat = Chat()
-    for _, tab in ipairs(chat.tabs) do
-        for _, message in ipairs(tab.messages) do
-            if message.said == id then
-                if not byItself then Notice(L.ANSWER_ALREADY) end
-                return true
-            end
+    for message in EachMessage() do
+        if message.said == id then
+            if not byItself then Notice(L.ANSWER_ALREADY) end
+            return true
         end
     end
     local index = chat.current
@@ -1225,17 +1329,18 @@ local function TakeSaid(text, byItself)
     end
     local tab, shownHere = chat.tabs[index], index == chat.current
     AddMessage({ role = "you", text = strtrim(asked), state = "said", said = id, answered = true }, tab)
-    AddMessage({ role = "claude", text = strtrim(answer) }, tab)
+    local _, model, _, _, _, _, effort = NoteStatus(extra)
+    AddMessage({ role = "claude", text = strtrim(answer), model = model, effort = effort }, tab)
     local shown = frame and frame:IsShown()
     tab.unread = not (shown and not settingsShown and shownHere) or nil
-    if byItself and not shown then DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. L.ANSWER_CAME) end
+    if byItself and not shown then Say(L.ANSWER_CAME) end
     ns.RenderClaude(shownHere)
     return true
 end
 
 -- Answers that came by themselves (Inbox.lua).
 function ns.TakeInbox(text)
-    if TakeSaid(text, true) then return end
+    if ns.ReadAsked(text) or TakeSaid(text, true) then return end
     local parts = SplitAnswers(text)
     if parts then TakeMarked(parts, true) end
 end
@@ -1248,7 +1353,7 @@ end
 
 local function TakeAnswer(text)
     input:SetText("")
-    text = strtrim(gsub(text or "", "||", "|")) -- an edit box doubles the "|" it is given
+    text = T.EditText(text)
     if text == "" then return end
 
     if TakeSaid(text) then return end
@@ -1272,7 +1377,7 @@ local function TakeAnswer(text)
 end
 
 local function Send()
-    local text = strtrim(gsub(input:GetText() or "", "||", "|")) -- an edit box doubles the "|" it is given
+    local text = T.EditText(input:GetText())
     if text == "" then
         input:SetFocus()
         return
@@ -1336,7 +1441,10 @@ end
 
 -- A picker over the box you write in: "model" or "effort".
 local function NewPicker(key, tooltip)
-    local picker = T.Picker(composer, function(self) ns.ToggleMenu(self, ns.ChoiceEntries(key), true) end, false, tooltip)
+    local picker = T.Picker(composer, function(self)
+        if ns.BySession() then return end -- the session's own, changed there (its tooltip)
+        ns.ToggleMenu(self, ns.ChoiceEntries(key), true)
+    end, false, tooltip)
     picker.menuRight = true
     return picker
 end
@@ -1350,6 +1458,16 @@ local function SavePlace()
         left = floor(frame:GetLeft() + 0.5), top = floor(frame:GetTop() + 0.5),
         width = floor(frame:GetWidth() + 0.5), height = floor(frame:GetHeight() + 0.5),
     }
+end
+
+-- The photo button, by the gear when the player keeps it (module "photoButton"); the title
+-- up to the first button.
+local function PlaceHeader()
+    local shown = ns.On("photoButton")
+    photoButton:SetShown(shown)
+    title:ClearAllPoints()
+    title:SetPoint("LEFT", frame.logo, "RIGHT", 9, 0)
+    title:SetPoint("RIGHT", shown and photoButton or gear, "LEFT", -8, 0)
 end
 
 local function BuildHeader()
@@ -1368,6 +1486,7 @@ local function BuildHeader()
 
     local logo = T.Logo(header, 18)
     logo:SetPoint("LEFT", PAD, 0)
+    frame.logo = logo
     local close = T.IconButton(header, "Close", 16, L.CLOSE, function() frame:Hide() end)
     close:SetPoint("RIGHT", T.Skin().closeX or -10, 0)
     gear = T.IconButton(header, "Gear", 16, L.SETTINGS, function()
@@ -1377,32 +1496,32 @@ local function BuildHeader()
     gear:SetPoint("RIGHT", close, "LEFT", -2, 0)
     -- the gear stays lit while its page shows
     gear:HookScript("OnLeave", function(self) if settingsShown then self.icon:SetVertexColor(T.Color("text")) end end)
+    -- a photo: Claude sees the game as it is now, with no /reload
+    photoButton = T.IconButton(header, "Camera", 16, L.PHOTO_BUTTON, function() ns.TakePhoto(nil, nil, L.PHOTO_ASKED) end)
+    photoButton:SetPoint("RIGHT", gear, "LEFT", -2, 0)
 
     title = T.Text(header, "sansMedium", 14, "text")
     title:SetWordWrap(false)
     title:SetJustifyV("MIDDLE")
-    title:SetPoint("LEFT", logo, "RIGHT", 9, 0)
-    title:SetPoint("RIGHT", gear, "LEFT", -8, 0)
+    PlaceHeader()
 
-    updateBadge = CreateFrame("Button", nil, header)
-    T.Box(updateBadge, 8, "none", "clay")
-    updateBadge.label = T.Text(updateBadge, "sansMedium", 11, "clay")
-    updateBadge.label:SetWordWrap(false)
-    updateBadge.label:SetPoint("CENTER")
-    updateBadge:SetScript("OnClick", function() ns.OpenUpdates() end)
-    updateBadge:SetScript("OnEnter", function(self)
-        local label, tip = ns.UpdateBadge()
-        if not label then return end
-        T.PaintBox(self, "hover", "clay")
+    -- the addon's version and the plugin's; a click: the updates' tab
+    versions = CreateFrame("Button", nil, header)
+    T.Box(versions, 6, "none")
+    versions.line = T.Text(versions, "sans", 11, "muted")
+    versions.line:SetWordWrap(false)
+    versions.line:SetPoint("LEFT", 6, 0)
+    versions:SetScript("OnClick", function() ns.OpenUpdates() end)
+    versions:SetScript("OnEnter", function(self)
+        T.PaintBox(self, "hover")
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(tip, 1, 1, 1, 1, true)
+        GameTooltip:SetText(select(2, ns.VersionLine()), 1, 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    updateBadge:SetScript("OnLeave", function(self)
-        T.PaintBox(self, "none", "clay")
+    versions:SetScript("OnLeave", function(self)
+        T.PaintBox(self, "none")
         GameTooltip:Hide()
     end)
-    updateBadge:Hide()
 
     local divider = T.Line(header)
     divider:SetShown(not T.Skin().noDivider)
@@ -1486,9 +1605,7 @@ local function BuildComposer()
     input:SetTextColor(T.Color("text"))
     input:SetWidth(WIDTH - 2 * PAD - 32)
     area:SetScrollChild(input)
-    area:SetScript("OnSizeChanged", function(_, width)
-        if width and width > 40 then input:SetWidth(width) end -- never without a width
-    end)
+    T.FollowCursor(area, input) -- the cursor stays in view as the text grows
     input:SetScript("OnSizeChanged", LayoutSoon)
     area:SetScript("OnMouseDown", function() input:SetFocus() end)
 
@@ -1497,16 +1614,6 @@ local function BuildComposer()
     placeholder:SetPoint("TOPLEFT", area, "TOPLEFT", 0, 0)
     placeholder:SetPoint("RIGHT", area, "RIGHT")
 
-    -- the cursor stays in view as the text grows
-    input:SetScript("OnCursorChanged", function(_, _, y, _, height)
-        local offset, view = area:GetVerticalScroll(), area:GetHeight()
-        y = -y
-        if y < offset then
-            area:SetVerticalScroll(y)
-        elseif y + height > offset + view then
-            area:SetVerticalScroll(y + height - view)
-        end
-    end)
     input:SetScript("OnTextChanged", function(self, userInput)
         local text = self:GetText() or ""
         if userInput and #text - (self.lastLength or 0) >= PASTE_SIZE and IsAnswer(text) then
@@ -1699,7 +1806,6 @@ function ns.OpenClaude(mode)
     if mode == "paste" then pasteMode = true end
     frame:Show()
     ShowSettings(mode == "settings")
-    UpdateContext()
     ns.RenderClaude(true)
     if settingsShown then
         ns.StopTour()
@@ -1821,6 +1927,11 @@ local function ReloadChip(parent)
     return holder
 end
 
+ns.Module({ key = "deleteButtons", category = "conversation", group = "GROUP_TEXT", order = 80, title = "DELETE_MODULE", tip = "DELETE_MODULE_TIP" })
+ns.Module({
+    key = "photoButton", category = "window", order = 30, title = "OPTION_PHOTO_BUTTON", tip = "OPTION_PHOTO_BUTTON_TIP",
+    changed = function() if photoButton then PlaceHeader() end end,
+})
 ns.Module({
     key = "window", category = "window", order = 10, fixed = true, title = "WINDOW_MODULE", tip = "WINDOW_MODULE_TIP",
     settings = {

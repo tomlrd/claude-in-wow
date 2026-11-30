@@ -8,7 +8,7 @@ local addonName, ns = ...
 local date, ipairs, max, next = date, ipairs, math.max, next
 local L, T = ns.L, ns.Theme
 
-local SETUP = "/wow-mcp:setup"
+local SETUP = ns.SETUP
 
 ns.Category({ key = "help", title = "TAB_HELP", order = 65 })
 
@@ -18,8 +18,7 @@ function ns.NeverAnswered()
 end
 
 function ns.OpenHelp()
-    ns.db.settingsTab = "help"
-    ns.OpenClaude("settings")
+    ns.OpenOptions("help")
 end
 
 local function Status()

@@ -20,11 +20,16 @@ local function First(...)
     end
 end
 
-local function Try(fn, ...)
-    if not fn then return nil end
-    local ok, first, second, third, fourth, fifth, sixth, seventh, eighth = pcall(fn, ...)
-    if ok then return first, second, third, fourth, fifth, sixth, seventh, eighth end
+-- What a function of the game gives, nothing when it fails or is not in this
+-- version of the game.
+local function Results(ok, ...)
+    if ok then return ... end
 end
+
+local function Try(fn, ...)
+    if fn then return Results(pcall(fn, ...)) end
+end
+ns.Try = Try
 
 ----------------------------------------------------------------------
 -- Which version
@@ -40,7 +45,8 @@ local FLAVORS = { -- from this interface number on
     { 0, "era", "World of Warcraft Classic" },
 }
 
-Game.version, Game.build, Game.date, Game.interface = GetBuildInfo()
+local _
+Game.version, _, _, Game.interface = GetBuildInfo()
 for _, flavor in ipairs(FLAVORS) do
     if (tonumber(Game.interface) or 0) >= flavor[1] then
         Game.flavor, Game.title = flavor[2], flavor[3]

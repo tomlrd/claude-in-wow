@@ -59,14 +59,9 @@ local OPENERS = {
     end,
 }
 
-local function Say(text)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. text)
-end
+local Say = ns.Say
 
--- A text without the game's own codes: what Claude writes never becomes a link.
-local function Bare(text)
-    return strtrim((gsub(text or "", "[|%c]", "")))
-end
+local Bare = ns.Bare
 
 -- The chat box opened with a text, for the player to send or not.
 local function OpenChat(text)
@@ -163,10 +158,9 @@ function ACTIONS.map(place, name)
     return { icon = "MapPin", label = format(L.BUTTON_MAP, name ~= "" and name or zone), tip = L.BUTTON_MAP_TIP, effect = "show", back = x and ns.Game.HasPins() and "both" or "close", session = true, run = function()
         local before = ns.Game.CurrentPin()
         if not ns.ShowOnMap(map, tonumber(x), tonumber(y)) then return true end
-        ns.char.pinned = true -- a /reload takes it away
-        return { before = before }
+        return { before = before } -- the pin, noted: a /reload takes it away
     end, undo = function(done)
-        if done.before then ns.Game.Pin(done.before.map, done.before.x, done.before.y) else ns.Game.ClearPin() end
+        ns.PinBack(done.before)
         return true
     end }
 end
@@ -225,7 +219,7 @@ end
 -- A question the player may ask with a click, and what is read in the game for
 -- it: "Que fait ma guilde ? | topics guild | read GetBindLocation()".
 local function Question(line)
-    local text = strtrim(gsub(line, "^%s*%-?%s*", "", 1))
+    local text = strtrim((gsub(line, "^%s*%-?%s*", "", 1)))
     local question, after = match(text, "^(.-)%s*|%s*(.*)$")
     question = Bare(question or text)
     if question == "" then return nil end
@@ -312,6 +306,26 @@ local function TakeRoute(text, list)
     return strtrim(strtrim(sub(text, 1, start - 1)) .. "\n\n" .. strtrim(sub(text, finish + 1)))
 end
 
+-- The web pages an answer rests on, for badges under it: { { label, url } }, nil without
+-- any; and the answer without their block:
+--   [claude-in-wow] sources
+--   Wowhead, Bandage en étoffe runique | https://www.wowhead.com/classic/fr/item=14529
+local MAX_SOURCES = 6
+
+local function TakeSources(text)
+    local start, finish, body = find(text, "```[^\n]*\n%s*%[claude%-in%-wow%] *[sS]ources[^\n]*\n(.-)\n?%s*```")
+    if not start then return text end
+    local list = {}
+    for line in gmatch(body, "[^\n]+") do
+        local label, url = match(line, "^%s*%-?%s*(.-)%s*|%s*(https?://%S+)%s*$")
+        if url and #list < MAX_SOURCES then
+            label = Bare(label or "")
+            list[#list + 1] = { label = label ~= "" and label or match(url, "^https?://([^/]+)"), url = url }
+        end
+    end
+    return strtrim(strtrim(sub(text, 1, start - 1)) .. "\n\n" .. strtrim(sub(text, finish + 1))), ns.On("sources") and #list > 0 and list or nil
+end
+
 -- How Claude came to its answer, in short; and the answer without it.
 local function TakeWhy(text)
     local start, finish, body = find(text, "```[^\n]*\n%s*%[claude%-in%-wow%] *[wW]hy[^\n]*\n(.-)\n?%s*```")
@@ -361,20 +375,23 @@ function ns.ButtonTip(button)
 end
 
 -- The buttons of an answer, nil without any: strings, a route, actions, then questions;
--- its text without their blocks; and how Claude came to it, nil when it does not say.
+-- its text without their blocks; how Claude came to it, nil when it does not say; and the
+-- web pages it rests on, nil without any.
 function ns.ButtonsBlock(text)
     local list = {}
     local function None() end
-    local why
+    local why, sources
     text = text or ""
     text, why = TakeWhy(text)
+    text, sources = TakeSources(text)
     text = TakeRoute(text, list)
     text = TakeStrings(text, list)
     text = TakeBlock(text, { "[bB]outons", "[bB]uttons" }, ns.On("actions") and Button or None, list)
     text = TakeBlock(text, { "[qQ]uestions" }, ns.On("chips") and Question or None, list)
-    return #list > 0 and list or nil, text, why
+    return #list > 0 and list or nil, text, why, sources
 end
 
 ns.Module({ key = "chips", category = "conversation", group = "GROUP_ANSWERS", order = 40, title = "CHIPS", tip = "CHIPS_TIP" })
 ns.Module({ key = "actions", category = "limits", limit = true, order = 60, title = "ACTIONS", tip = "ACTIONS_TIP" })
 ns.Module({ key = "why", category = "answers", order = 35, title = "WHY_MODULE", tip = "WHY_MODULE_TIP" })
+ns.Module({ key = "sources", category = "answers", order = 36, title = "SOURCES_MODULE", tip = "SOURCES_MODULE_TIP" })

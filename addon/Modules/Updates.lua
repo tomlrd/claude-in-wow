@@ -1,14 +1,14 @@
 -- claude-in-wow module: updates, and what is new. The plugin looks for them (updates.mjs)
 -- and tells the game: at each login or reload in an addon it makes (claude-in-wow_News),
--- and as the answer to a request. A badge on the title's line then says it; a click on it opens the
--- settings' tab, where what is new is, with "Update". The request goes in a photo,
+-- and as the answer to a request. The two versions by the title then say it; a click on them opens
+-- the settings' tab, where what is new is, with "Update". The request goes in a photo,
 -- as a question does, but Claude is not asked. The addon itself is updated by CurseForge,
 -- or by the plugin from GitHub, as the player chose: then once the game is closed.
 
 local addonName, ns = ...
 
-local concat, date, floor, format, gmatch, ipairs, match, max, sub, time, tonumber =
-    table.concat, date, math.floor, string.format, string.gmatch, ipairs, string.match, math.max, string.sub, time, tonumber
+local concat, format, gmatch, ipairs, match, max, time, tonumber =
+    table.concat, string.format, string.gmatch, ipairs, string.match, math.max, time, tonumber
 local L, T = ns.L, ns.Theme
 
 local NEWS = addonName .. "_News"
@@ -19,6 +19,15 @@ local asked -- what the last request of this session came to: "sending", "asked"
 
 local function Version()
     return C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
+end
+
+-- The plugin's version, the last one heard: every answer tells it (v=), and its news.
+function ns.NotePluginVersion(version)
+    if match(version or "", "^[%d%.]+$") then ns.db.pluginVersion = version end
+end
+
+local function PluginVersion()
+    return ns.db.pluginVersion
 end
 
 -- Whether a version comes after another.
@@ -46,6 +55,7 @@ function ns.TakeUpdate(text)
         end
     end
     ns.db.update = told
+    ns.NotePluginVersion(told.pluginNow)
     return told
 end
 
@@ -54,7 +64,7 @@ local function Out()
     local told = ns.db.update
     if not told then return nil, nil end
     local addon = Newer(told.addon, Version()) and told.addon or nil
-    local plugin = Newer(told.plugin, told.pluginNow) and told.pluginState ~= "done" and told.plugin or nil
+    local plugin = Newer(told.plugin, PluginVersion() or told.pluginNow) and told.pluginState ~= "done" and told.plugin or nil
     return addon, plugin
 end
 
@@ -67,8 +77,7 @@ function ns.UpdateDue()
 end
 
 function ns.OpenUpdates()
-    ns.db.settingsTab = "updates"
-    ns.OpenClaude("settings")
+    ns.OpenOptions("updates")
 end
 
 local function Refresh()
@@ -114,6 +123,7 @@ local function Status()
     local addon, plugin = Out()
     if asked == "lost" then
         lines[1] = L.UPDATE_LOST
+        lines[2] = L.UPDATE_BY_HAND -- without the silent mode, how to do it
     elseif asked then
         lines[1] = L.UPDATE_SENDING
     elseif not told then
@@ -126,7 +136,7 @@ local function Status()
         lines[1] = L.UPDATE_NONE
     end
     if addon then lines[#lines + 1] = format(L.UPDATE_ADDON, Version(), addon) end
-    if plugin then lines[#lines + 1] = format(L.UPDATE_PLUGIN, told.pluginNow or "?", plugin) end
+    if plugin then lines[#lines + 1] = format(L.UPDATE_PLUGIN, PluginVersion() or "?", plugin) end
     if told and not asked then
         if told.waits and addon == told.waits then
             lines[#lines + 1] = L.UPDATE_ADDON_READY
@@ -136,6 +146,20 @@ local function Status()
         if told.pluginState and L["UPDATE_PLUGIN_" .. told.pluginState:upper()] then lines[#lines + 1] = L["UPDATE_PLUGIN_" .. told.pluginState:upper()] end
     end
     return concat(lines, "\n"), (addon or plugin) and "text" or "secondary"
+end
+
+-- How to get each version out by hand, and its page: the one the plugin told (the release's),
+-- else the project's.
+local BY_HAND = {
+    { part = "addon", how = "UPDATE_ADDON_HOW", label = "CurseForge", field = "curseforge",
+        site = "^https://www%.curseforge%.com/[%w%-/]+$", page = "https://www.curseforge.com/wow/addons/claude-in-wow" },
+    { part = "plugin", how = "UPDATE_PLUGIN_HOW", label = "GitHub", field = "github",
+        site = "^https://github%.com/[%w%-%./]+$", page = "https://github.com/tomlrd/claude-in-wow/releases/latest" },
+}
+
+local function PageOf(link)
+    local told = ns.db.update and ns.db.update[link.field] or ""
+    return match(told, link.site) and told or link.page
 end
 
 -- A list of lines as a text: "= 1.0.0" is a version, the others what it brought.
@@ -154,6 +178,9 @@ local function Page(parent)
     frame.update = T.Chip(frame, "ArrowUp", L.UPDATE, function() ns.AskUpdate() end, true)
     frame.check = T.Chip(frame, "Check", L.UPDATE_CHECK, function() ns.AskUpdate(true) end)
     frame.news = T.Text(frame, "sans", 13, "secondary")
+    for _, link in ipairs(BY_HAND) do
+        frame[link.part] = { how = T.Text(frame, "sans", 12, "secondary"), pill = T.LinkPill(frame) }
+    end
     function frame:Refresh(width)
         local text, color = Status()
         self.status:SetText(text)
@@ -162,6 +189,25 @@ local function Page(parent)
         self.status:ClearAllPoints()
         self.status:SetPoint("TOPLEFT")
         local y = (self.status:GetStringHeight() or 13) + 12
+        -- each version out: how to get it by hand, and its page to copy
+        local out = { Out() }
+        for index, link in ipairs(BY_HAND) do
+            local shown = out[index] ~= nil and not (link.part == "addon" and ns.db.update.waits == out[index])
+            local how, pill = self[link.part].how, self[link.part].pill
+            how:SetShown(shown)
+            pill:SetShown(shown)
+            if shown then
+                how:SetText(L[link.how])
+                how:SetWidth(width)
+                how:ClearAllPoints()
+                how:SetPoint("TOPLEFT", 0, -y)
+                y = y + (how:GetStringHeight() or 12) + 6
+                pill:SetSource({ label = link.label, url = PageOf(link) })
+                pill:ClearAllPoints()
+                pill:SetPoint("TOPLEFT", 0, -y)
+                y = y + 20 + 14
+            end
+        end
         local due = ns.UpdateDue() and not (asked == "sending" or asked == "asked")
         self.update:SetShown(due and true or false)
         self.check:SetShown(not due)
@@ -206,18 +252,21 @@ ns.Module({
 })
 
 ----------------------------------------------------------------------
--- The badge on the title's line
+-- The versions by the title
 ----------------------------------------------------------------------
 
--- What it says and its tooltip, whichever of the two is to be updated; nil when none is.
-function ns.UpdateBadge()
-    if asked == "sending" or asked == "asked" then return L.UPDATE_BADGE, L.UPDATE_SENDING end
-    if not ns.UpdateDue() then return nil end
+-- The addon's version and the plugin's on one line, each lit with the one out after it
+-- ("1.0.1 > 1.0.2"), and the tooltip.
+function ns.VersionLine()
     local addon, plugin = Out()
-    local lines = {}
-    if addon then lines[1] = format(L.UPDATE_ADDON, Version(), addon) end
-    if plugin then lines[#lines + 1] = format(L.UPDATE_PLUGIN, ns.db.update.pluginNow or "?", plugin) end
-    return L.UPDATE_BADGE, concat(lines, "\n") .. "\n" .. L.UPDATE_BADGE_TIP
+    local function Part(label, here, out)
+        if not out then return format(label, here) end
+        return T.Code("clay") .. format(label, here) .. " \226\128\186 " .. out .. "|r"
+    end
+    local tip = Status()
+    if not PluginVersion() then tip = tip .. "\n" .. L.PLUGIN_UNKNOWN end
+    return Part(L.VERSION_ADDON, Version(), addon) .. "  \194\183  " .. Part(L.VERSION_PLUGIN, PluginVersion() or "?", plugin),
+        tip .. "\n" .. L.UPDATE_BADGE_TIP
 end
 
 local events = CreateFrame("Frame")

@@ -5,7 +5,7 @@
 1. `git switch -c my-change`
 2. Change things in `addon` or `plugin`.
 3. `npm run play`: puts the addon in your games. Then `/reload`, or start the game again when it says so (a new file).
-4. The plugin: add this folder once as a marketplace (`/plugin marketplace add <this folder>`, `/plugin install wow-mcp@claude-in-wow`): Claude Code reads it where it is. A change is seen at the next start of the silent mode (say "relance le mode silencieux" to Claude).
+4. The plugin: add this folder once as a marketplace (`/plugin marketplace add <this folder>`, `/plugin install wow-mcp@claude-in-wow`). From a folder on your computer, Claude Code reads the plugin where it is ("Read from" in `claude plugin list`); players get an installed copy, updated by `claude plugin update`. A change is seen when its server starts again: restart the silent mode (say "relance le mode silencieux" to Claude), and the tools of a session left open (`/mcp`, or a new session).
 5. `npm test`, commit, push the branch, open a pull request.
 
 `npm run play` installs a development copy: the updates told in the game never replace it.
@@ -39,4 +39,4 @@ The players' plugins see the release within a day. Those who took the plugin fro
 3. A key from CurseForge's *API tokens* page. Same place, *Secrets*: `CF_API_TOKEN`. Never anywhere else, nor in a file.
 4. The next tag sends the zip there. Without these two, the step says so and does nothing.
 
-`CURSEFORGE` in `plugin/server/updates.mjs` and `tools/package.mjs` hold the project's page: change them if its address is another.
+The project's page is the `curseforge:` value in `tools/package.mjs`, sent to the players' plugins in `release.json`; `CURSEFORGE` in `plugin/server/updates.mjs` only holds the site's start that page must have. Change them if its address is another.

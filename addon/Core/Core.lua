@@ -1,17 +1,22 @@
 -- claude-in-wow: saved data and shared helpers.
 --
 -- ClaudeInWoWDB = {
---     version = 1,
+--     version = 1, game = the version played (here),
 --     characters = { ["First Last"] = { savedAt, character, location, group, professions,
---                    quests, questsNotListed, bags, bank, equipment, addons,
---                    world (World.lua), marks (Marks.lua), chat (ClaudeWindow.lua) } },
---     errors = { newest first: { message, stack, time, count, character, kind } },
+--                    quests, questsNotListed, questsDone, bags, bank, equipment, addons,
+--                    world (World.lua), marks and marksOf (Marks.lua), pinned (Route.lua),
+--                    chat (ClaudeWindow.lua) } },
+--     errors = { newest first: { message, stack, time, count, character, kind } } (Errors.lua),
+--     warbandBank (Items.lua),
 --     options = each module's and each setting's own (Modules.lua),
---     claude = the Claude window's place and size (ClaudeWindow.lua),
---     minimap = its button's place (MinimapButton.lua),
+--     claude, answerTimes, claudeStatus, claudeNewSession, claudeLanguage, sessionModel,
+--         settingsTab: the Claude window's (ClaudeWindow.lua, Settings.lua),
+--     claudeModels, claudeDefaultModel (Claude.lua), claudePlan, claudeKey (Plan.lua),
+--     usage (Usage.lua), update (Updates.lua), shortcuts (Shortcuts.lua), tourDone (Tour.lua),
+--     places, entrances (Places.lua), spare, photoAsk, nextSignal (Inbox.lua),
+--     minimap, screenButton: the button that opens the window (MinimapButton.lua),
 -- }
--- An app outside the game reads this file: the game writes it on /reload and
--- on logout only.
+-- The wow-mcp plugin reads this file: the game writes it on /reload and on logout only.
 
 local addonName, ns = ...
 
@@ -19,6 +24,23 @@ local format, gsub, match, tonumber, tostring = string.format, string.gsub, stri
 local ipairs, pcall = ipairs, pcall
 
 ns.VERSION = 1
+ns.SETUP = "/wow-mcp:setup" -- the plugin's command that sets it all up
+
+-- A line in the chat, after the addon's name.
+function ns.Say(text)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff4ec9b0claude-in-wow|r " .. text)
+end
+
+-- A text without the game's own codes: what Claude writes never becomes a link.
+function ns.Bare(text)
+    return strtrim((gsub(text or "", "[|%c]", "")))
+end
+
+-- A text cut at a length, never in the middle of a letter.
+function ns.Cut(text, length)
+    if #text <= length then return text end
+    return (gsub(text:sub(1, length), "[\128-\255]*$", "")) .. "\226\128\166"
+end
 
 local issecret = issecretvalue or function() return false end
 
@@ -89,7 +111,7 @@ function ns.Collect(target, names)
         if not names or names[collector.name] then
             local ok, err = pcall(collector.collect, target)
             if not ok then
-                ns.RecordError(format("claude-in-wow (%s): %s", collector.name, tostring(err)), nil, "companion")
+                ns.RecordError(format("claude-in-wow (%s): %s", collector.name, tostring(err)), nil, "addon")
             end
         end
     end

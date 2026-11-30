@@ -8,7 +8,7 @@ local addonName, ns = ...
 local ipairs, max, min = ipairs, math.max, math.min
 local L, T = ns.L, ns.Theme
 
-local SETUP = "/wow-mcp:setup"
+local SETUP = ns.SETUP
 local MARGIN, GAP = 14, 10
 
 -- Each step: the part of the window it shows (ns.TourTargets), nil for none; copy: a text

@@ -3,7 +3,7 @@
 // (photos in the Screenshots folder), and answers them, several at once when
 // they overlap: it asks Claude Code without a window (claude -p: the player's
 // own Claude, signed in with their account, with its plugins and so these
-// tools), the web and the game's files, to read only (no one is there to allow a
+// tools that read), the web and the game's files alone, to read only (no one is there to allow a
 // command or a file written), unless the player limits them; with what the
 // modules say (modules.mjs) in place of Claude Code's own instructions, which
 // would be read again at every step;
@@ -49,33 +49,32 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerMark, playReceived, toClipboard } from './clipboard.mjs';
 import { acknowledge, channelOf, deliver, tidy, withdraw } from './deliver.mjs';
 import { flavorOf } from './flavors.mjs';
-import { fold, loadData, screenshotsDir, servedGames } from './game.mjs';
+import { loadData, screenshotsDir, servedGames } from './game.mjs';
 import { failureText } from './messages.mjs';
-import { ADDONS_ENV, systemPrompt, webSites } from './modules.mjs';
+import { ADDONS_ENV, SILENT_ENV, SILENT_TOOL_NAMES, systemPrompt, WEB_ENV, webSites } from './modules.mjs';
 import { claudeLanguage } from './language.mjs';
-import { linkNames, people, placesToSearch } from './names.mjs';
-import { questionsAfter } from './photo.mjs';
-import { claudeCommand } from './claude.mjs';
+import { linkNames, ownNames, people, placesToSearch } from './names.mjs';
+import { questionsAfter, watchFolder } from './photo.mjs';
+import { claudeCommand, claudeEnv } from './claude.mjs';
 import { bySession, fenced, keepRelated, readLines, turnedOff } from './questions.mjs';
 import { hasKey, readKey } from './key.mjs';
+import { EFFORTS } from './session.mjs';
 import { eraseSession, planLedger } from './share.mjs';
 import { readState, running, silentFiles, writeState } from './silent-mode.mjs';
 import { setSlots, USUAL_SLOTS } from './slots.mjs';
 import { putStrings } from './strings.mjs';
 import { answerUpdate, applyWaiting, daily, newerPlugin, waitingUpdates } from './updates.mjs';
 
-const TOOLS = 'mcp__claude-in-wow';
+const TOOLS = SILENT_TOOL_NAMES.map((name) => `mcp__claude-in-wow__${name}`);
 const FILE_TOOLS = ['Read', 'Grep', 'Glob'];
 const MAX_PEOPLE = 400;
 const SETUP = 'lean-3'; // how Claude is started: a session of another way is left
 const MODELS = ['fable', 'opus', 'sonnet', 'haiku']; // the names claude takes for the latest of each
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CACHE_S = Number(process.env.CIW_CACHE_S || 3600); // Claude keeps a session cached for an hour
 const COLD = 60e3;   // tokens past which a session no longer cached costs more than a new one, unless the player
                      // says another (renewPauseAt), as how long a pause is (renewPause, in seconds, 0: no pause counts)
 const HEAVY = 250e3; // and past which it is renewed in any case, unless the player says another (renewAt)
 const ANSWER_TIMEOUT_MS = 6 * 60e3;
-const QUIET_MS = 1500; // a photo is read once the folder has been quiet this long
 const OUTBOX_S = 2 * 3600;
 const CATCH_UP_S = Number(process.env.CIW_CATCH_UP_S || 600); // questions asked so long before it started are answered
 const SHARE_MS = 3000; // an answer does not wait longer for the game's part of the plan
@@ -108,7 +107,7 @@ const state = {
   after: Math.max(before.after || 0, now() - CATCH_UP_S), // the last question seen
   session: before.session || null, asked: before.asked || 0,
   setup: before.setup || null,
-  chat: before.chat || false,     // players' chat was read in it
+  chat: before.chat || false,     // other players' words may be in it: their chat read, or the addons' data
   game: before.game || null,      // the game it was asked from
   account: before.account || 'plan', // what it is paid with: the account signed in, or the player's API key (key.mjs)
   paid: before.paid || 0,         // dollars it took in all, as claude says
@@ -121,7 +120,7 @@ const state = {
   exchanges: Array.isArray(before.exchanges) ? before.exchanges : [], // { tab, question, answer, told }: told, the session knows it
   people: Array.isArray(before.people) ? before.people : [], // names of players and guilds read: never looked up on the web
   left: Array.isArray(before.left) ? before.left : [], // the sessions replaced, to erase
-  spent: (Array.isArray(before.spent) ? before.spent : Array.isArray(before.asides) ? before.asides : []).filter(({ at }) => at / 1000 > now() - WEEK_S), // what the answers took, this week (share.mjs)
+  spent: (Array.isArray(before.spent) ? before.spent : []).filter(({ at }) => at / 1000 > now() - WEEK_S), // what the answers took, this week (share.mjs)
   outbox: Array.isArray(before.outbox) ? before.outbox : [], // { at, time, text, signal, slot }, the answer's mark first in text
   waiting: 0,
 };
@@ -201,10 +200,11 @@ setTimeout(lookForUpdates, 20e3);
 setInterval(lookForUpdates, DAILY_MS);
 let wake = null;
 
-// Watches a game's screenshots for the questions that come in them, in order.
+// Watches a game's screenshots for the questions that come in them, in order (watched again
+// when the folder is taken away and back).
 function watch(wowDir) {
   const screenshots = screenshotsDir(wowDir);
-  let after = state.after, quiet = null;
+  let after = state.after;
   const see = () => {
     let found = [];
     try { found = questionsAfter(screenshots, after); } catch { found = []; }
@@ -225,11 +225,7 @@ function watch(wowDir) {
       if (wake) wake();
     }
   };
-  fs.mkdirSync(screenshots, { recursive: true });
-  fs.watch(screenshots, () => {
-    clearTimeout(quiet);
-    quiet = setTimeout(see, QUIET_MS);
-  });
+  watchFolder(screenshots, see);
   see();
 }
 games.forEach(watch);
@@ -245,13 +241,14 @@ function recapLines(exchanges, title) {
 // What Claude is started with: these tools alone, and what the modules say.
 const files = path.dirname(silentFiles().state);
 const nameOf = (wowDir) => path.basename(wowDir).replace(/\W/g, '');
-const mcpFile = (wowDir, addons) => path.join(files, `claude-in-wow-mcp${nameOf(wowDir)}${addons ? '-addons' : ''}.json`);
+const mcpFile = (wowDir, addons, web) => path.join(files, `claude-in-wow-mcp${nameOf(wowDir)}${addons ? '-addons' : ''}${web ? '' : '-noweb'}.json`);
 const systemFile = (wowDir) => path.join(files, `claude-in-wow-system${nameOf(wowDir)}.md`);
 for (const game of games) {
-  for (const addons of [false, true]) { // the same tools; those on the player's addons answer only in the second
-    fs.writeFileSync(mcpFile(game, addons), JSON.stringify({ mcpServers: { 'claude-in-wow': {
+  // the same tools; those on the player's addons answer only with addons, those on the web only with web
+  for (const [addons, web] of [[false, false], [false, true], [true, false], [true, true]]) {
+    fs.writeFileSync(mcpFile(game, addons, web), JSON.stringify({ mcpServers: { 'claude-in-wow': {
       command: process.execPath, args: [path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs')],
-      env: { [ADDONS_ENV]: addons ? 'asked' : 'no', CIW_SILENT_DIR: files, CIW_WOW_DIR: game },
+      env: { [ADDONS_ENV]: addons ? 'asked' : 'no', [WEB_ENV]: web ? 'yes' : 'no', [SILENT_ENV]: '1', CIW_SILENT_DIR: files, CIW_WOW_DIR: game },
     } } }));
   }
 }
@@ -274,17 +271,6 @@ function prompt(question, recap, web) {
     ...recap,
     ...(web ? ['', 'What neither the game nor you are sure of: search the web for it before you answer. Never answer that you have not looked.'] : []),
   ].join('\n');
-}
-
-// The environment for claude: this program is started from a Claude session
-// (the silent_mode tool), whose variables point claude at that session's own
-// connection, which ends with it. Without them, claude uses its own sign-in
-// (claude auth login), or the player's API key when they gave one (key.mjs), which then
-// goes before it. CLAUDE_CONFIG_DIR, the player's own choice, stays.
-function claudeEnv(key) {
-  const env = Object.fromEntries(Object.entries(process.env)
-    .filter(([name]) => name === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(name)));
-  return key ? { ...env, ANTHROPIC_API_KEY: key } : env;
 }
 
 const tokens = (usage) => (usage?.input_tokens || 0) + (usage?.cache_creation_input_tokens || 0)
@@ -333,13 +319,16 @@ function planOf(info) {
 // session: to resume; aside: nothing saved.
 function askClaude(text, { session, aside, model, effort, web, addons, wowDir, key }) {
   return new Promise((resolve) => {
-    // any page, but a list of sites once players' chat is in the session: one of
-    // them might write there a page to open, with what Claude knows in its address
+    // any page, but a list of sites once other players' words may be in the session: one
+    // of them might write there a page to open, with what Claude knows in its address.
+    // The game's files alone, not the rest of the computer.
     const pages = web === 'sites' ? webSites(dir).map((site) => `WebFetch(domain:${site})`) : ['WebFetch'];
-    const allowed = [TOOLS, ...(web ? ['WebSearch', ...pages] : []), ...(addons ? FILE_TOOLS : [])];
+    // the game's files are read through --add-dir alone (no rule names them): anything
+    // that would ask, such as a file elsewhere, is refused, nobody being there to answer
+    const allowed = [...TOOLS, ...(web ? ['WebSearch', ...pages] : [])];
     const tools = [...(web ? ['WebSearch', 'WebFetch'] : []), ...(addons ? FILE_TOOLS : [])];
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--allowedTools', allowed.join(','), '--strict-mcp-config', '--mcp-config', mcpFile(wowDir, addons),
-      '--tools', tools.join(','), ...(addons ? ['--add-dir', wowDir] : []), '--disable-slash-commands', '--no-chrome', '--system-prompt-file', systemFile(wowDir)];
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--allowedTools', allowed.join(','), '--strict-mcp-config', '--mcp-config', mcpFile(wowDir, addons, Boolean(web)),
+      '--tools', tools.join(','), '--permission-prompts', 'none', ...(addons ? ['--add-dir', wowDir] : []), '--disable-slash-commands', '--no-chrome', '--system-prompt-file', systemFile(wowDir)];
     writeSystem(wowDir);
     if (session) args.push('--resume', session);
     if (aside) args.push('--no-session-persistence');
@@ -347,7 +336,7 @@ function askClaude(text, { session, aside, model, effort, web, addons, wowDir, k
     if (effort) args.push('--effort', effort);
     const fake = process.env.CIW_CLAUDE;
     const [program, ...first] = fake ? [process.execPath, fake] : claudeCommand();
-    const child = spawn(program, [...first, ...args], { cwd: dir, env: claudeEnv(key), windowsHide: true });
+    const child = spawn(program, [...first, ...args], { cwd: dir, env: claudeEnv(key ? { ANTHROPIC_API_KEY: key } : {}), windowsHide: true });
     let out = '', err = '', failed = null;
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -456,11 +445,7 @@ async function finished(answer, question, off, wowDir) {
   if (off.includes('web')) return putStrings(answer);
   const leave = people(question.read, new Set(state.people));
   state.people = [...leave].slice(-MAX_PEOPLE);
-  try {
-    const { db } = loadData(wowDir);
-    for (const { name } of Array.isArray(db?.places) ? db.places : []) leave.add(fold(name));
-    for (const key of Object.keys(db?.characters || {})) leave.add(fold(key));
-  } catch { /* no data: the names alone */ }
+  try { ownNames(loadData(wowDir).db, leave); } catch { /* no data: the names alone */ }
   let text = answer;
   try { text = await linkNames(answer, leave, undefined, placesToSearch(wowDir)); } catch (error) { log(`names: ${error.message}`); }
   return putStrings(text);
@@ -505,8 +490,10 @@ async function answerIn(question, at, aside, wowDir) {
 
   const era = generation;
   const off = turnedOff(question);
-  const chat = Boolean(question.read?.chat) || !aside && state.chat;
-  const web = off.includes('web') ? null : chat ? 'sites' : 'any';
+  const addons = !off.includes('addons'); // their saved data may hold other players' words too
+  const chat = Boolean(question.read?.chat) || addons || !aside && state.chat;
+  // the player may open the whole web anyway (options.openWeb, their setting)
+  const web = off.includes('web') ? null : chat && !options.openWeb ? 'sites' : 'any';
   const run = (session) => {
     const news = session ? state.exchanges.filter((e) => !e.told) : lastExchanges(options.remember === -1 ? MAX_EXCHANGES : within(options.remember, 0, MAX_EXCHANGES, RECAP_EXCHANGES));
     const title = session
@@ -515,7 +502,7 @@ async function answerIn(question, at, aside, wowDir) {
     const asked = prompt(question, recapLines(news, title), web);
     // a key kept but not read again: told, never billed to the plan in its place
     if (account === 'key' && !key) return Promise.resolve({ error: 'external API key' });
-    return askClaude(asked, { session, aside, model, effort, web, addons: !off.includes('addons'), wowDir, key }).then((reply) => {
+    return askClaude(asked, { session, aside, model, effort, web, addons, wowDir, key }).then((reply) => {
       // what claude says is the session's, its earlier questions too
       if (!reply.error) reply.price = Math.max(0, reply.cost - (session ? state.paid : 0));
       if (!reply.error) reply.detail = detailOf(reply, asked, question.read, !session);

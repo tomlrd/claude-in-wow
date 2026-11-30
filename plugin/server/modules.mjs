@@ -58,6 +58,16 @@ function dataAddons(dir) {
 export const ADDON_TOOL_NAMES = new Set(['quest_info', 'npc_info', 'item_info', 'gathering', 'prices', 'saved_variables', 'addons']);
 export const ADDONS_ENV = 'CIW_ADDONS';
 
+// The silent mode's Claude (silent.mjs; the server knows it by SILENT_ENV) calls only the
+// tools that read, and import_string: the others answer the game, read it, or start and
+// stop the silent mode, which only the player does, in a session they see. Players' chat
+// may be in its session. WEB_ENV "no": the player turned the web off.
+export const SILENT_TOOL_NAMES = ['game_state', 'quests', 'find_item', 'inventory', 'lua_errors', 'screenshots', 'game_functions',
+  'addons', 'saved_variables', 'prices', 'quest_info', 'npc_info', 'item_info', 'gathering', 'import_string', 'numbers'];
+export const NOT_IN_SILENT_MODE = new Set(['silent_mode', 'listen', 'answer_to_game', 'read_game']);
+export const SILENT_ENV = 'CIW_SILENT_MODE';
+export const WEB_ENV = 'CIW_WEB';
+
 // The sites Claude may read when the chat of other players is in its session.
 export function webSites(dir) {
   return loadModules(dir).flatMap((module) => module.sites);
