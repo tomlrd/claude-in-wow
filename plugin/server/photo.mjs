@@ -12,8 +12,9 @@
 //   bottom, most significant bit first. No glyph is blank: the game gives a
 //   blank glyph its own width, the bars show where each glyph starts.
 // - Row 0 is the header: 72 bytes of text, "CIW1 id page pages perRow rows
-//   length adler32 rowPitch encoding width height", padded with spaces;
-//   encoding is "json" or "deflate" (raw DEFLATE of the JSON).
+//   length adler32 rowPitch encoding width height [signal]", padded with spaces;
+//   encoding is "json" or "deflate" (raw DEFLATE of the JSON); signal, the
+//   question's, when it fits: a page that cannot be read is told by it (deliver.mjs).
 // - Rows 1 and down, rowPitch pixels apart: this page's part of the data,
 //   perRow glyphs a row.
 // A photo too big for one screen takes several pages, one screenshot each;
@@ -391,6 +392,38 @@ export function questionsAfter(screenshotsDir, after) {
     if (at > after) found.push({ question: photo.question, at, photo });
   }
   return found.sort((a, b) => a.at - b.at || a.photo.savedAt - b.photo.savedAt);
+}
+
+// The pages of questions that came after a time but cannot be read (cut short at the
+// screen's edge, say), the whole file written: [{ id, signal }]. Reads only.
+export function unreadAfter(screenshotsDir, after) {
+  let names;
+  try { names = fs.readdirSync(screenshotsDir); } catch { return []; }
+  const found = [];
+  for (const name of names) {
+    if (!/\.png$/i.test(name)) continue;
+    const file = path.join(screenshotsDir, name);
+    let stat;
+    try { stat = fs.statSync(file); } catch { continue; }
+    if (Date.now() - stat.mtimeMs > MAX_AGE_MS || pageOf(file, stat)) continue;
+    const cached = cachedOf(file, stat);
+    let unread = cached && 'unread' in cached ? cached.unread : undefined;
+    if (unread === undefined) {
+      unread = null;
+      try {
+        const buffer = fs.readFileSync(file);
+        const { fields } = headerOf(decodePng(buffer, HEADER_ROWS)) || {}; // the player's own: its first rows only
+        const id = Number(fields?.[1]), signal = Number(fields?.[12]);
+        if (Number.isInteger(id) && Number.isInteger(signal) && signal > 0) {
+          decodePng(buffer); // throws while it is being written
+          unread = { id, signal };
+        }
+      } catch { unread = undefined; } // not whole yet: looked at again
+      if (unread !== undefined) pictures.set(file, { ...cachedOf(file, stat), mtimeMs: stat.mtimeMs, size: stat.size, unread });
+    }
+    if (unread && unread.id > after) found.push(unread);
+  }
+  return found;
 }
 
 // The newest photo carrying a question sent after a time (of those takes(question)

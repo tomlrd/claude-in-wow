@@ -1302,6 +1302,21 @@ do -- whether somebody received them
     playing["a001"] = true
     look()
     ok("both were", tostring(first.received), "true")
+    playing["a001"] = false
+    timers[#timers]() -- a moment later: the sound that says "received" is over
+    ok("received and read: nothing said", tostring(first.unreadable), "nil")
+    second.received = nil
+    look()
+    timers[#timers]() -- still playing: the longer sound, its photo came unread
+    ns.RenderClaude()
+    ok("came but not read: said, and in the help", tostring(second.unreadable) .. " " .. tostring(ns.Unheard(second)) .. " " .. tostring(findText("Claude a reçu cette question mais n'a pas pu lire sa photo") ~= nil),
+        "true true true")
+    keptTab = db.settingsTab
+    ns.OpenHelp()
+    ok("the help says what to do", tostring(findText("Votre dernière question est arrivée, mais sa photo n'a pas pu être lue.") ~= nil), "true")
+    db.settingsTab = keptTab
+    ns.OpenClaude()
+    second.unreadable, second.received = nil, true
     first.sentAt, second.sentAt = first.sentAt + 20, second.sentAt + 20
 end
 slots[slotName(1)] = "[claude-in-wow réponse " .. first.at .. " session=abcd1234 n=7 s=5 m=haiku-5.5 c=30 t=1500 r=900]\n\nUne réponse venue seule"
@@ -2447,6 +2462,15 @@ do -- the updates
     local page = findText("Addon : ")
     ok("a click on it opens what is new", db.settingsTab .. " " .. page, "updates Addon : " .. TestVersion .. ", la 1.1.0 est sortie")
     ok("always told: two choices, tell me or by itself", #ns.ChoiceEntries("updates"), 2)
+    do
+        local keptTold = db.update
+        db.pluginVersion = "1.0.2"
+        ns.TakeUpdate("[claude-in-wow update]\npluginNow=1.0.1")
+        local stale = db.pluginVersion
+        ns.TakeUpdate("[claude-in-wow update]\npluginNow=1.0.3")
+        ok("news older than the plugin's answers does not take its version back; newer does", stale .. " " .. db.pluginVersion, "1.0.2 1.0.3")
+        db.update, db.pluginVersion = keptTold, "1.0.0"
+    end
     -- asked
     ok("on the settings' page too", tostring(badge.shown), "true")
     local button
@@ -2888,6 +2912,10 @@ fontMissing = true
 SlashCmdList.CLAUDEINWOW("photo")
 ok("no font, no photo", screenshots .. " " .. tostring(printed[#printed]:find("police de la photo manque", 1, true) ~= nil), "0 true")
 fontMissing = false
+screenWidth = 900
+SlashCmdList.CLAUDEINWOW("photo")
+ok("a window too narrow for the header: said so, with the width it takes", screenshots .. " " .. printed[#printed]:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("La fenêtre.*"), "0 La fenêtre du jeu est trop petite pour la photo : donnez-lui au moins 968 pixels de large.")
+screenWidth = 1040
 
 local photoFrame
 for _, f in ipairs(frames) do if #f.strings > 0 then photoFrame = f end end
@@ -2961,7 +2989,7 @@ db.options.compactPhoto = true
 pages = {}
 -- this one carries a question from the Claude window
 local questionPhotoDone
-local started = ns.TakePhoto({ id = time(), kind = "bags", text = "Que faire de mes sacs ?", at = time() },
+local started = ns.TakePhoto({ id = time(), kind = "bags", text = "Que faire de mes sacs ?", at = time(), signal = 42 },
     function(done) questionPhotoDone = done end)
 ok("a photo with a question starts", started, true)
 ok("one photo at a time", ns.TakePhoto(), false)
@@ -2971,12 +2999,53 @@ photoFrame.scripts.OnUpdate(photoFrame)
 photoFrame.scripts.OnUpdate(photoFrame)
 fire("SCREENSHOT_SUCCEEDED")
 local compactRows = #pages[1] - 1
-ok("compact: deflated, one page", header(pages[1]):match("^CIW1 %d+ 1 1 100 (%d+) %d+ %d+ 8 deflate 1040 240$"), tostring(compactRows))
+ok("compact: deflated, one page; the question's signal in its header", header(pages[1]):match("^CIW1 %d+ 1 1 100 (%d+) %d+ %d+ 8 deflate 1040 240 42$"), tostring(compactRows))
 ok("compact: fewer rows than the JSON as it is", compactRows < 28, true)
 ok("compact: black on a band only", tostring(rawget(photoFrame.black.points, "BOTTOM")) .. " " .. tostring(rawget(photoFrame.black, "height")), "nil " .. (8 + (compactRows + 1) * 8))
 ok("a question photo: says the question went to Claude, and tells the window", tostring(printed[#printed]:find("Question envoyée à Claude", 1, true) ~= nil) .. " " .. tostring(questionPhotoDone), "true true")
 writePages(output and output .. ".photo.json")
 time = realTime
+;(function() -- every screen: the game draws a glyph on 10 pixels, where the font may measure a hair
+    -- under (as at 4K) or over; the rows always stop short of the edge. The plugin's test
+    -- reads these photos back (output .. ".screens.json").
+    local kept, shots, outside, at4K = {}, {}, {}, nil
+    for index, fs in ipairs(photoFrame.strings) do kept[index] = fs.GetStringWidth end
+    local screens = { { 1280, 720 }, { 1366, 768 }, { 1920, 1080 }, { 2560, 1080 }, { 2560, 1440 },
+        { 3440, 1440 }, { 3840, 1600 }, { 3840, 2160 }, { 5120, 1440 }, { 5120, 2880 } }
+    for index, screen in ipairs(screens) do
+        for _, measured in ipairs({ 9.95, 10, 10.02 }) do
+            for _, fs in ipairs(photoFrame.strings) do
+                fs.GetStringWidth = function(self) return #(self.text or "") * measured end
+            end
+            screenWidth, screenHeight = screen[1], screen[2]
+            local offset = 242 + 121 * #shots
+            time = function() return realTime() + offset end
+            pages = {}
+            SlashCmdList.CLAUDEINWOW("photo")
+            shoot()
+            fire("SCREENSHOT_STARTED")
+            photoFrame.scripts.OnUpdate(photoFrame)
+            photoFrame.scripts.OnUpdate(photoFrame)
+            fire("SCREENSHOT_SUCCEEDED")
+            local perRow = tonumber(header(pages[1]):match("^CIW1 %d+ %d+ %d+ (%d+) ")) or 0
+            if 4 + perRow * 10 > screenWidth then outside[#outside + 1] = screenWidth .. "x" .. screenHeight .. "@" .. measured end
+            if screenWidth == 3840 and screenHeight == 2160 and measured == 9.95 then at4K = perRow end
+            local rows = {}
+            for _, l in ipairs(pages[1]) do rows[#rows + 1] = string.format('{"x":%d,"y":%d,"text":"%s"}', l.x, l.y, l.text) end
+            shots[#shots + 1] = string.format('{"width":%d,"height":%d,"measured":%s,"page":[%s]}', screenWidth, screenHeight, measured, table.concat(rows, ","))
+        end
+    end
+    ok("every screen: a row's last glyph on it; at 4K, 380 a row", table.concat(outside, " ") .. " | " .. tostring(at4K), " | 380")
+    ok("every screen: a photo each", #shots, #screens * 3)
+    if output then
+        local handle = io.open(output .. ".screens.json", "w")
+        handle:write("[" .. table.concat(shots, ",") .. "]")
+        handle:close()
+    end
+    for index, fs in ipairs(photoFrame.strings) do fs.GetStringWidth = kept[index] end
+    for index = #kept + 1, #photoFrame.strings do photoFrame.strings[index].GetStringWidth = kept[1] end
+    screenWidth, screenHeight, time = 1040, 240, realTime
+end)() -- a function: few locals left
 do -- what a photo says is empty now; what it read, kept when it fails; the next one once out of combat
     TestShot = { deflate = LibStub("LibDeflate"), group = GetNumGroupMembers, lines = ns.Game.QuestLines, marks = char.marks } -- a global: few locals left
     TestShot.kept = TestShot.deflate.CompressDeflate

@@ -1005,6 +1005,7 @@ end
 
 local function ThinkingText(message)
     if message.ready then return L.ANSWER_READY end
+    if message.unreadable then return L.NOT_READ end
     if ns.Unheard(message) then return ns.BySession() and L.NOT_RECEIVED_SESSION or L.NOT_RECEIVED end
     local elapsed, usual = time() - (message.sentAt or time()), AnswerTime(message.kind)
     return format(elapsed <= 2 * usual and L.THINKING or L.THINKING_LONG, elapsed, usual)

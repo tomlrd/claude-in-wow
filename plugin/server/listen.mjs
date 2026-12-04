@@ -4,7 +4,7 @@
 // answers and listens again.
 // node listen.mjs [--after <unix seconds>] [--hours <hours>]
 
-import { acknowledge } from './deliver.mjs';
+import { acknowledge, tellUnread } from './deliver.mjs';
 import { screenshotsDir, servedGames } from './game.mjs';
 import { MODULES_DIR } from './modules.mjs';
 import { askedAt, bySession, readLines, waitForQuestion } from './questions.mjs';
@@ -31,7 +31,7 @@ const stamp = (seconds) => new Date(seconds * 1000).toLocaleString();
 const ours = (question) => question.kind !== 'update' && (bySession(question) || !running());
 
 // in whichever version it comes first
-const photo = await Promise.any(games.map((game) => waitForQuestion(screenshotsDir(game), after, hours * 3600e3, ours).then((p) => (p ? { ...p, wowDir: game } : Promise.reject(new Error('none')))))).catch(() => null);
+const photo = await Promise.any(games.map((game) => waitForQuestion(screenshotsDir(game), after, hours * 3600e3, ours, ({ signal }) => tellUnread(game, signal)).then((p) => (p ? { ...p, wowDir: game } : Promise.reject(new Error('none')))))).catch(() => null);
 if (!photo) {
   console.log(`Stopped listening: no question from the game in ${hours} hours, since ${stamp(after)}. Call the listen tool to listen again.`);
 } else {

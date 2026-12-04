@@ -34,7 +34,7 @@ It only proposes. It plays nothing in your place: one click is one action, and n
 4. Type `/wow-mcp:setup`: it checks everything, offers to install [Node.js](https://nodejs.org) when it is missing, and starts the answers.
 5. Quit the game and start it again, once. A click on the spark on the minimap opens the window.
 
-**Updates.** The silent mode looks for new versions once a day and the addon tells you (settings, Updates): it updates the plugin by itself, or at your click. Without the silent mode, have Claude Code do it: `/plugin`, **Marketplaces** tab, `claude-in-wow`, turn on its auto-update (or type `claude plugin update wow-mcp@claude-in-wow` in a terminal). The addon updates through CurseForge.
+**Updates.** The silent mode looks for new versions once a day and the addon tells you (settings, Updates): it updates the plugin by itself, or at your click. Without the silent mode, have Claude Code do it: `/wow-mcp:setup` offers to turn on its auto-update; or `/plugin`, **Marketplaces** tab, `claude-in-wow`, turn it on; or type `claude plugin update wow-mcp@claude-in-wow` in a terminal. The addon updates through CurseForge.
 
 Each answer uses your own Claude plan, or your API key (kept encrypted on your computer, given to Claude Code alone). The answers come even with no Claude window open: a hidden program waits for your questions (the silent mode). Or talk to a Claude session you see: you choose, in the addon's settings. It works on Windows; on macOS it should, tell us how it goes.
 

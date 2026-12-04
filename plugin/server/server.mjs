@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { resume } from './silent-mode.mjs';
 import { callTool, listTools } from './tools.mjs';
+import { refreshNews } from './updates.mjs';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version;
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -83,3 +84,4 @@ input.on('line', (line) => {
 input.on('close', () => process.exit(0));
 
 try { resume(); } catch (err) { console.error(err); }
+try { refreshNews(); } catch (err) { console.error(err); }

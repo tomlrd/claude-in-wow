@@ -55,7 +55,8 @@ function ns.TakeUpdate(text)
         end
     end
     ns.db.update = told
-    ns.NotePluginVersion(told.pluginNow)
+    -- news left by an older plugin does not take back the version its answers told
+    if not Newer(PluginVersion(), told.pluginNow) then ns.NotePluginVersion(told.pluginNow) end
     return told
 end
 

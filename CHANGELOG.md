@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.3
+
+- When a question comes but its photo cannot be read, the window says so and what to do, instead of saying the plugin does not run.
+- /wow-mcp:setup offers to let the plugin update by itself.
+
+Fixed:
+
+- Questions and photos work again on 4K screens, and on every screen where a row of the photo ran past the edge (thanks to the player who reported it).
+- A game window too small for the photo now says so, with the width it needs, instead of saying the photo's font is missing.
+- After a /reload, the plugin's version by the title no longer goes back to an older one.
+
 ## 1.0.2
 
 - When you ask, Claude takes a photo of the game: its answer rests on what is true now.

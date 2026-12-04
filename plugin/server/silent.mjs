@@ -47,14 +47,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerMark, playReceived, toClipboard } from './clipboard.mjs';
-import { acknowledge, channelOf, deliver, tidy, withdraw } from './deliver.mjs';
+import { acknowledge, channelOf, deliver, tellUnread, tidy, withdraw } from './deliver.mjs';
 import { flavorOf } from './flavors.mjs';
 import { loadData, screenshotsDir, servedGames } from './game.mjs';
 import { failureText } from './messages.mjs';
 import { ADDONS_ENV, SILENT_ENV, SILENT_TOOL_NAMES, systemPrompt, WEB_ENV, webSites } from './modules.mjs';
 import { claudeLanguage } from './language.mjs';
 import { linkNames, ownNames, people, placesToSearch } from './names.mjs';
-import { questionsAfter, watchFolder } from './photo.mjs';
+import { questionsAfter, unreadAfter, watchFolder } from './photo.mjs';
 import { claudeCommand, claudeEnv } from './claude.mjs';
 import { bySession, fenced, keepRelated, readLines, turnedOff } from './questions.mjs';
 import { hasKey, readKey } from './key.mjs';
@@ -63,7 +63,7 @@ import { eraseSession, planLedger } from './share.mjs';
 import { readState, running, silentFiles, writeState } from './silent-mode.mjs';
 import { setSlots, USUAL_SLOTS } from './slots.mjs';
 import { putStrings } from './strings.mjs';
-import { answerUpdate, applyWaiting, daily, newerPlugin, waitingUpdates } from './updates.mjs';
+import { answerUpdate, applyWaiting, daily, newerPlugin, refreshNews, waitingUpdates } from './updates.mjs';
 
 const TOOLS = SILENT_TOOL_NAMES.map((name) => `mcp__claude-in-wow__${name}`);
 const FILE_TOOLS = ['Read', 'Grep', 'Glob'];
@@ -196,6 +196,7 @@ async function lookForUpdates() {
   watchGame();
   handOver();
 }
+try { refreshNews(); } catch (error) { log(`updates: ${error.message}`); }
 setTimeout(lookForUpdates, 20e3);
 setInterval(lookForUpdates, DAILY_MS);
 let wake = null;
@@ -205,9 +206,18 @@ let wake = null;
 function watch(wowDir) {
   const screenshots = screenshotsDir(wowDir);
   let after = state.after;
+  const told = new Set(); // the photos told unread
   const see = () => {
     let found = [];
     try { found = questionsAfter(screenshots, after); } catch { found = []; }
+    let unread = [];
+    try { unread = unreadAfter(screenshots, state.after); } catch { unread = []; }
+    for (const { id, signal } of unread) {
+      if (told.has(id)) continue;
+      told.add(id);
+      log(`a question's photo could not be read (${id})`);
+      tellUnread(wowDir, signal);
+    }
     for (const { question, at } of found) {
       after = Math.max(after, at);
       if (question.kind === 'update') {

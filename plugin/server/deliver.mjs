@@ -80,6 +80,14 @@ export function acknowledge(wowDir, question) {
   try { if (isOurs(ackFile(wowDir, signal))) write(ackFile(wowDir, signal), silence()); } catch { /* not told */ }
 }
 
+// Tells the game that a question came but its photo could not be read: the same sound,
+// longer (the addon's Inbox.lua hears it still playing).
+export function tellUnread(wowDir, signal) {
+  const number = channelOf({ signal }).signal;
+  if (!wowDir || !number) return;
+  try { if (isOurs(ackFile(wowDir, number))) write(ackFile(wowDir, number), silence(3)); } catch { /* not told */ }
+}
+
 // Empties a question's files again.
 export function withdraw(wowDir, question) {
   const { signal, slot } = channelOf(question);
@@ -149,7 +157,7 @@ function chime() {
   return wav(samples);
 }
 
-// As long, but not heard by the player.
-function silence() {
-  return wav(new Array(Math.round(RATE * 0.8)).fill(0));
+// As long (or seconds long), but not heard by the player.
+function silence(seconds = 0.8) {
+  return wav(new Array(Math.round(RATE * seconds)).fill(0));
 }

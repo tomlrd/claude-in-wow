@@ -19,7 +19,7 @@ An addon reads no file and reaches no network while the game runs. Everything be
 
 ## From the plugin to the game: a sound and an addon
 
-- **A signal**: `Inbox\NNN.wav` are empty when the game starts. The plugin fills one; played, an empty one is over at once, a filled one is still playing a moment later. `Inbox\aNNN.wav` says the same way that a question was received. They are listened to every second, while something is due and the whole time a session the player sees answers.
+- **A signal**: `Inbox\NNN.wav` are empty when the game starts. The plugin fills one; played, an empty one is over at once, a filled one is still playing a moment later. `Inbox\aNNN.wav` says the same way that a question was received; filled with a longer sound (still playing after a second and a half), that its photo came but could not be read (the photo's header carries the question's signal for it). They are listened to every second, while something is due and the whole time a session the player sees answers.
 - **A slot**: each `claude-in-wow_SNNN` is an addon loaded on demand, of one Lua file. The plugin writes the answer there, the addon loads it. Each is read once until the next `/reload`.
 
 Without them (the sound off, no slot left) the answer is in the clipboard, for the player to paste.

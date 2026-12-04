@@ -194,7 +194,8 @@ local function Build()
     frame:Hide()
 end
 
--- Sizes in pixels, the font measured: nil when it is not there.
+-- Sizes in pixels, the font measured: nil, "font" when it is not there; nil, "small", the
+-- width it takes, when the screen is too small for the header.
 local function Measure()
     local width, height = GetPhysicalScreenSize()
     frame:SetScale(768 / height)
@@ -202,11 +203,16 @@ local function Measure()
     pcall(probe.SetFont, probe, FONT, SIZE, "MONOCHROME") -- again, in case it was not ready before
     local ok = pcall(probe.SetText, probe, rep("/A", 20)) -- fails without the font
     local advance = ok and (probe:GetStringWidth() or 0) / 40 or 0
-    if advance < 2 then return nil end
+    if advance < 2 then return nil, "font" end
     local pitch = max(SIZE, math.ceil((probe:GetStringHeight() or 0) - 0.01))
-    local perRow = floor((width - 2 * MARGIN) / advance / 4) * 4
+    -- the game draws glyphs on whole pixels, where it may measure a hair less (at 4K): the
+    -- rows laid out on whole pixels, or their last glyph would run past the edge
+    local glyph = math.ceil(advance - 0.01)
+    local perRow = floor((width - 2 * MARGIN) / glyph / 4) * 4
     local rows = floor((height - 2 * MARGIN) / pitch) - 1 -- under the header
-    if perRow < HEADER_BYTES / 3 * 4 or rows < 1 then return nil end -- a screen too small for the header
+    if perRow < HEADER_BYTES / 3 * 4 or rows < 1 then -- a screen too small for the header
+        return nil, "small", HEADER_BYTES / 3 * 4 * glyph + 2 * MARGIN
+    end
     return { width = width, height = height, pitch = pitch, perRow = perRow, rows = rows }
 end
 
@@ -220,11 +226,14 @@ end
 
 -- A page: its header and rows, on black behind them only (a compact photo)
 -- or on the whole screen.
-local function Draw(size, id, page, pages, chunk, encoding, compact)
+-- signal: the question's, so the plugin can say when it cannot read the page.
+local function Draw(size, id, page, pages, chunk, encoding, compact, signal)
     local encoded = Base64(chunk)
     local rows = math.ceil(#encoded / size.perRow)
     local header = format("CIW1 %.0f %d %d %d %d %d %.0f %d %s %d %d", id, page, pages, size.perRow, rows, #chunk, Adler32(chunk),
         size.pitch, encoding, size.width, size.height)
+    local signed = signal and format("%s %d", header, signal)
+    if signed and #signed <= HEADER_BYTES then header = signed end
     header = header .. rep(" ", HEADER_BYTES - #header)
 
     frame.black:ClearAllPoints()
@@ -284,7 +293,7 @@ end
 -- Without that event, it stays until the file is there.
 local function Shoot()
     local s = state
-    Draw(s.size, s.id, s.page, #s.pages, s.pages[s.page], s.encoding, s.compact)
+    Draw(s.size, s.id, s.page, #s.pages, s.pages[s.page], s.encoding, s.compact, s.question and s.question.signal)
     frame:Show()
     s.drawn, s.started = 0, nil
     frame:SetScript("OnUpdate", function(self)
@@ -335,9 +344,9 @@ function ns.TakePhoto(question, done, note)
     end
     if not frame then Build() end
 
-    local size = Measure()
+    local size, why, needed = Measure()
     if not size then
-        Say(L.PHOTO_NO_FONT)
+        Say(why == "small" and format(L.PHOTO_SMALL, needed) or L.PHOTO_NO_FONT)
         return false
     end
 

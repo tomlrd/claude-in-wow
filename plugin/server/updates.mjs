@@ -15,7 +15,7 @@ import zlib from 'node:zlib';
 import { claudeCommand, claudeEnv } from './claude.mjs';
 import { findGames, hasAddon, loadData } from './game.mjs';
 import { dataDir } from './home.mjs';
-import { putNews } from './slots.mjs';
+import { newsNow, putNews } from './slots.mjs';
 import { everyFile } from './util.mjs';
 import { ROOT, manifest, pluginVersion } from './version.mjs';
 
@@ -282,6 +282,18 @@ function newsText(release, wowDir, states = {}) {
 function tellGames(release) {
   for (const wowDir of findGames().filter(hasAddon)) {
     try { putNews(wowDir, release ? newsText(release, wowDir) : null); } catch { /* told another time */ }
+  }
+}
+
+// The news another version of the plugin wrote, told again by this one, as it starts:
+// the game would take the version in it for the one running.
+export function refreshNews() {
+  const now = pluginVersion();
+  if (!now) return;
+  for (const wowDir of findGames().filter(hasAddon)) {
+    const told = /^pluginNow=(.*)$/m.exec(newsNow(wowDir) || '');
+    if (!told || told[1] === now) continue;
+    try { putNews(wowDir, newsText(readState().latest, wowDir)); } catch { /* told another time */ }
   }
 }
 

@@ -6,7 +6,8 @@
 --   filled one is still playing a moment later: the game hears it, and so does
 --   the player. The game keeps a sound it has heard until it is closed, so
 --   each question takes the next file. The same way, Inbox\aNNN.wav says that the
---   plugin has received the question: without it, the player is told.
+--   plugin has received the question: without it, the player is told. A longer one
+--   (still playing at UNREAD) says its photo came but could not be read.
 --   An addon loaded on demand: each claude-in-wow_SNNN is one Lua file, read
 --   when it is loaded. The plugin writes the answer in one, as a text. Loaded
 --   ones are free again after a /reload. The player picks how many there are
@@ -45,6 +46,7 @@ local HEARD = 0.2       -- an empty sound is over by then, the chime is not
 local EARLY = 3         -- a signal heard sooner was left by an earlier question
 local GIVE_UP = 10 * 60 -- an answer later than that is for the paste
 local UNHEARD = 15      -- a question not received by then: nobody seems to listen
+local UNREAD = 1.5      -- seconds: the sound saying "received" is over by then, the one saying "not read" is not
 local LONG = 180        -- without sounds to tell, an answer this late
 local KEPT = 2 * 3600   -- and the plugin keeps it that long
 local SPARES = 5        -- set apart for what is said outside the game
@@ -67,7 +69,7 @@ local function Hear(name, heard)
     local handle = Play(name)
     if not handle then return end
     C_Timer.After(HEARD, function()
-        if C_Sound.IsPlaying(handle) then heard() end
+        if C_Sound.IsPlaying(handle) then heard(handle) end
     end)
 end
 
@@ -322,16 +324,23 @@ end
 
 -- Listens to the sound that says a question was received.
 local function ListenReceived(question)
-    Hear(format("a%03d", question.signal), function()
+    Hear(format("a%03d", question.signal), function(handle)
         if question.received then return end
         question.received = time() - question.sentAt < EARLY and "unknown" or true -- an earlier question's: nothing sure
         ns.RenderClaude()
+        if question.received ~= true then return end
+        C_Timer.After(UNREAD - HEARD, function()
+            if not C_Sound.IsPlaying(handle) then return end
+            question.unreadable = true
+            ns.RenderClaude()
+        end)
     end)
 end
 
--- Whether a question seems to have been received by nobody.
+-- Whether a question seems to have been received by nobody, or came unread.
 function ns.Unheard(question)
     if question.state ~= "sent" or not question.sentAt or question.answered or question.ready then return false end
+    if question.unreadable then return true end
     local since = time() - question.sentAt
     if question.received == true then return false end
     if question.signal and not question.received then return since >= UNHEARD end
@@ -358,7 +367,7 @@ local function LookAtReplies()
         local since = time() - question.sentAt
         if reply.over then
             tremove(replies, index)
-        elseif since >= GIVE_UP or since >= UNHEARD and question.received ~= true then
+        elseif since >= GIVE_UP or since >= UNHEARD and question.received ~= true or question.unreadable then
             tremove(replies, index)
             reply.over = true
             reply.done(nil)

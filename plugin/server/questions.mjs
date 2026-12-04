@@ -5,7 +5,7 @@
 // moment, as a PNG takes a while to write and pages come a second apart).
 
 import { fold } from './game.mjs';
-import { newestQuestion, waitForPhoto } from './photo.mjs';
+import { newestQuestion, unreadAfter, waitForPhoto } from './photo.mjs';
 
 const MAX_READ = 60e3; // characters
 const MAX_PROPOSED = 5;
@@ -55,9 +55,18 @@ export function askedAt(photo) {
 
 // The newest question sent after a time (unix seconds) in the Screenshots
 // folder, as soon as there is one: a promise of the photo carrying it, or of
-// null after ms milliseconds without one. takes(question): which ones.
-export function waitForQuestion(screenshotsDir, after, ms, takes) {
-  return waitForPhoto(screenshotsDir, () => newestQuestion(screenshotsDir, after, takes), ms);
+// null after ms milliseconds without one. takes(question): which ones. unread({ id,
+// signal }): for each photo of a question that came but cannot be read, once.
+export function waitForQuestion(screenshotsDir, after, ms, takes, unread = null) {
+  const told = new Set();
+  return waitForPhoto(screenshotsDir, () => {
+    if (unread) {
+      for (const one of unreadAfter(screenshotsDir, after)) {
+        if (!told.has(one.id)) { told.add(one.id); unread(one); }
+      }
+    }
+    return newestQuestion(screenshotsDir, after, takes);
+  }, ms);
 }
 
 // ------------------------------------------------ the questions kept

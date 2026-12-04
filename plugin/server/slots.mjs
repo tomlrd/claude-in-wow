@@ -86,6 +86,12 @@ export function putNews(wowDir, text, luaText = (one) => `ClaudeInWoWInbox = [==
   if (read(newsFile(wowDir)) !== content) fs.writeFileSync(newsFile(wowDir), content);
 }
 
+// What it tells now: its text, or null.
+export function newsNow(wowDir) {
+  const found = /\[==\[\n([\s\S]*)\n\]==\]/.exec(read(newsFile(wowDir)) || '');
+  return found ? found[1] : null;
+}
+
 // How many slots there are.
 export function slotsThere(wowDir) {
   let count = 0;

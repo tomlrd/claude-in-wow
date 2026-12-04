@@ -267,6 +267,20 @@ const read = notCompact.pages.map((lines) => readPage(decodePng(png(notCompact.w
 ok('not compact: two pages of JSON', read.map((p) => [p.page, p.pages, p.encoding]), [[1, 2, 'json'], [2, 2, 'json']]);
 ok('not compact: twice the size at least (small test data compresses less than real bags)', Buffer.concat(read.map((p) => p.chunk)).length > 2 * compact.chunk.length, true);
 ok('not compact: the same money', JSON.parse(Buffer.concat(read.map((p) => p.chunk)).toString('utf8')).character.character.money, 2000000);
+{ // every screen the addon drew a photo for, the font measured a hair under, at or over the 10
+  // pixels the game draws a glyph on: whatever falls past the screen's edge is lost, as in the game
+  const unread = [];
+  for (const { width, height, measured, page } of JSON.parse(fs.readFileSync(`${svFile}.screens.json`, 'utf8'))) {
+    const band = Math.min(height, Math.max(...page.map((l) => l.y)) + 16); // the compact band only
+    const pixels = Buffer.alloc(width * band);
+    paintLines(page)((x, y) => { if (x >= 0 && y >= 0 && x < width && y < band) pixels[y * width + x] = 255; });
+    const one = readPage({ width, height: band, channels: 1, pixels });
+    let money = null;
+    try { money = JSON.parse(zlib.inflateRawSync(one.chunk).toString('utf8')).character.character.money; } catch { /* unread */ }
+    if (money !== 2000000) unread.push(`${width}x${height}@${measured}`);
+  }
+  ok('photos read back on every screen, 1280 x 720 to 5120 x 2880', unread, []);
+}
 // an older photo, replaced by a reload since: deleted; a screenshot of the player's own in PNG: kept
 const stale = Buffer.from(JSON.stringify({ key: 'Arden Valcourt', savedAt: 1, character: {} }));
 const staleText = stale.toString('base64').replace(/=+$/, '');
@@ -480,6 +494,12 @@ fs.rmSync(nextFile);
   const news = path.join(addons, 'claude-in-wow_News');
   const newsToc = () => fs.readFileSync(path.join(news, 'claude-in-wow_News.toc'), 'utf8');
   ok('updates: told to the game at its next login', [fs.readFileSync(path.join(news, 'Inbox.lua'), 'utf8').includes('addon=1.1.0'), /^## LoadOnDemand: 1$/m.test(newsToc()), (newsToc().match(/## Title/g) || []).length, newsToc().split('\n')[0]], [true, true, 1, '## Interface: 1']);
+  const inbox = path.join(news, 'Inbox.lua'), written = fs.readFileSync(inbox, 'utf8');
+  fs.writeFileSync(inbox, written.replace('pluginNow=1.0.0', 'pluginNow=0.9.0'));
+  updates.refreshNews();
+  const again = fs.readFileSync(inbox, 'utf8');
+  updates.refreshNews();
+  ok('updates: news left by another plugin, told again as this one starts; once', [/^pluginNow=1\.0\.0$/m.test(again), again.includes('addon=1.1.0'), fs.readFileSync(inbox, 'utf8') === again], [true, true, true]);
   plugin = null;
   fs.writeFileSync(path.join(dir, 'claude-in-wow.toc'), fs.readFileSync(path.join(dir, 'claude-in-wow.toc'), 'utf8').replace('## Interface: 1', '## Interface: 2'));
   ok('updates: the addon left to CurseForge, unless the player chose GitHub', told(await updates.answerUpdate({ update: {} }, game)).addonState, 'curseforge');
@@ -899,6 +919,19 @@ for (const file of [signal('007'), signal('a007'), slot('003'), signal('009'), s
 }
 const t18 = ask({ at: askedAt + 180, text: 'Dans le jeu ?', signal: 7, slot: 3, options: { soundReady: true } });
 ok('silent mode: the question is acknowledged in the game', await waitFor(() => fs.statSync(signal('a007')).size > 1000), true);
+ok('silent mode: "received" is a short sound', fs.statSync(signal('a007')).size < 22050 * 2, true);
+{ // a question's page that came cut short (past the screen's edge): its header read, its data not
+  fs.writeFileSync(signal('a011'), '');
+  const id = Math.floor(askedAt + 1000);
+  const cutHeader = Buffer.from(`CIW1 ${id} 1 1 100 2 150 12345 8 deflate 1040 240 11`.padEnd(72));
+  const cut = [{ x: 4, y: 4, text: cutHeader.toString('base64') }, { x: 4, y: 12, text: 'QUJD'.repeat(25) }, { x: 4, y: 20, text: 'QUJD'.repeat(25) }];
+  const cutFile = path.join(shotsDir, 'WoWScrnShot_cut.png');
+  fs.writeFileSync(cutFile, png(1040, 240, paintLines(cut)));
+  ok('silent mode: a question that came unread: told to the game, by a longer sound', await waitFor(() => fs.statSync(signal('a011')).size > 22050 * 2 * 2), true);
+  const { unreadAfter } = await import(pathToFileURL(path.join(pluginDir, 'server/photo.mjs')));
+  ok('unread: only after the time asked, and not the photos read', [unreadAfter(shotsDir, id - 1), unreadAfter(shotsDir, id)], [[{ id, signal: 11 }], []]);
+  fs.rmSync(cutFile);
+}
 ok('silent mode: in the game, the signal after the slot', [await waitFor(() => fs.statSync(signal('007')).size > 1000), fs.readFileSync(slot('003'), 'utf8').includes(`ClaudeInWoWInbox = [=[\n[claude-in-wow réponse ${t18.at} `),
   fs.readFileSync(signal('007')).toString('latin1', 0, 4)], [true, true, 'RIFF']);
 ok('silent mode: shown in the game, the clipboard left alone', [await waitFor(() => fs.readFileSync(path.resolve('fakewow/claude-in-wow-silent.log'), 'utf8').includes('Dans le jeu ?')) && await waitFor(() => /answered in \d+ s, in the game \(/.test(fs.readFileSync(path.resolve('fakewow/claude-in-wow-silent.log'), 'utf8'))), clipboardText().includes(`réponse ${t18.at} `)], [true, false]);

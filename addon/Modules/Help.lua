@@ -23,8 +23,11 @@ end
 
 local function Status()
     local status = ns.db.claudeStatus
-    local lost = false
-    for _, question in ipairs(ns.WaitingQuestions()) do lost = lost or ns.Unheard(question) end
+    local lost, unread = false, false
+    for _, question in ipairs(ns.WaitingQuestions()) do
+        lost, unread = lost or ns.Unheard(question), unread or question.unreadable
+    end
+    if unread then return L.HELP_NOT_READ, "clay" end
     if lost then return ns.BySession() and L.HELP_UNHEARD_SESSION or ns.NeverAnswered() and L.HELP_UNHEARD_FIRST or L.HELP_UNHEARD, "clay" end
     if status and status.at then return date(L.HELP_LAST, status.at), "secondary" end
     return L.HELP_NEVER, "secondary"
