@@ -1,0 +1,19 @@
+{
+  "failed": "O Claude não conseguiu responder: {why}",
+  "notFound": "O Claude Code não foi encontrado neste computador.",
+  "notFoundFix": "Instale-o (claude.com/claude-code) e depois peça ao Claude, lá, para iniciar o modo silencioso de novo.",
+  "signIn": "O Claude Code não está conectado.",
+  "signInFix": "Num terminal, digite `claude auth login` e pergunte de novo.",
+  "key": "Sua chave de API foi recusada.",
+  "keyFix": "No Claude Code, digite /wow-mcp:setup: ele dá o comando para trocá-la.",
+  "credit": "sua conta de API está sem crédito.",
+  "creditFix": "Adicione crédito no Console da Anthropic e pergunte de novo.",
+  "limit": "o limite do seu plano foi atingido.",
+  "limitFix": "Pergunte de novo quando ele voltar a zero (opções, Uso), ou com um modelo mais leve.",
+  "late": "a resposta demorou demais.",
+  "lateFix": "Pergunte de novo, talvez com uma pergunta mais curta ou menos esforço.",
+  "other": "{error}.",
+  "otherFix": "Pergunte de novo; se continuar, veja a aba Ajuda das opções.",
+  "slotTitle": "claude-in-wow - resposta {number}",
+  "slotNotes": "Guarda uma das respostas do Claude a caminho do jogo. Mantenha-o ativado."
+}

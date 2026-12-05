@@ -15,6 +15,7 @@
 --           { key = "helloLoud", label = "HELLO_LOUD", tip = "HELLO_LOUD_TIP", default = false },         -- a switch
 --           { key = "helloSize", ..., default = 100, slider = { 20, 200, 5[, " px"] } },                  -- a slider
 --           { key = "helloKind", ..., default = "a", choices = function() return { { value, label, detail } } end }, -- a menu
+--           { key = "helloLook", ..., choices = ..., cards = function(picture, value) end },          -- cards, a picture each
 --       },                          -- each may have changed(value) and warning()
 --       custom = function(parent) end, -- anything else under them: { Refresh(self, width) -> height }
 --   })

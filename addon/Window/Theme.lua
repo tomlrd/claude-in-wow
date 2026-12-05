@@ -1,6 +1,6 @@
 -- claude-in-wow: what the Claude window is made of: colours, fonts, boxes,
 -- buttons, menus, scrolling; as the skin the player picked has them (Window\Skins,
--- one file each; another is taken at the next loading of the interface). What a
+-- one file each; another picked, the window is built again in it). What a
 -- skin does not say is Claude's: rounded boxes, Inter, the textures of Media\Claude
 -- (drawn by the repository's tools\claude-art.mjs at twice the size they are shown at).
 --   T.AddSkin({
@@ -9,6 +9,7 @@
 --       fonts = { sans, sansMedium },     -- faces of T.FONTS in place of Claude's
 --       shadow = true,                    -- under the texts
 --       header = 48,                      -- the window's top bar
+--       headerFill = "chrome",            -- a band of that colour behind it
 --       noDivider = true,                 -- no line under it
 --       closeX = -10,                     -- the close button's place from the right edge
 --       Box(frame, radius, fill, border, layer, role),  -- draws a box: frame.boxFill and
@@ -35,6 +36,7 @@ local WHITE = "Interface\\Buttons\\WHITE8X8"
 ----------------------------------------------------------------------
 
 local skins, active = {}, nil
+local RENAMED = { legacy = "forever", modern = "elvui" } -- the keys they had before
 
 function T.AddSkin(skin)
     if skins.claude then setmetatable(skin.colors, { __index = skins.claude.colors }) end -- Claude's comes first
@@ -53,8 +55,25 @@ end
 function T.Skin()
     if active then return active end
     local options = ns.db and ns.db.options
+    if options and RENAMED[options.skin] then options.skin = RENAMED[options.skin] end
     if options and options.skin then active = skins[options.skin] or skins.claude end
     return active or skins.claude
+end
+
+-- fn() when the window is drawn again (another skin or language, ClaudeWindow.lua): what
+-- kept pieces drawn in the old one forgets or repaints them, before it is built again.
+local whenRedrawn = {}
+function T.OnRedraw(fn)
+    whenRedrawn[#whenRedrawn + 1] = fn
+end
+
+function T.Redrawn()
+    for _, fn in ipairs(whenRedrawn) do fn() end
+end
+
+-- Another skin, in use from now on.
+function T.UseSkin(key)
+    active = skins[key] or skins.claude
 end
 
 -- The game's one-pixel line, in a frame's units.
@@ -131,12 +150,20 @@ do
     end
 end
 
+-- The languages our fonts do not write (they have the Latin and Cyrillic letters): every face
+-- in the game's font for them, the game's own when it is in that language, else the one
+-- Blizzard ships for it.
+local WIDE = { koKR = "Fonts\\2002.TTF", zhCN = "Fonts\\ARKai_T.ttf", zhTW = "Fonts\\bLEI00D.ttf" }
+
 -- A font set on a font string; the game's own when the file is not ready
 -- (the addon installed while the game ran).
 function T.SetFont(fontString, face, size)
     local fonts = T.Skin().fonts
     face = fonts and fonts[face] or face
-    local ok, set = pcall(fontString.SetFont, fontString, T.FONTS[face] or T.FONTS.sans, size, "")
+    local language = ns.Language and ns.Language()
+    local file = T.FONTS[face] or T.FONTS.sans
+    if WIDE[language] then file = GetLocale() == language and STANDARD_TEXT_FONT or WIDE[language] end
+    local ok, set = pcall(fontString.SetFont, fontString, file, size, "")
     if not ok or set == false then fontString:SetFont(STANDARD_TEXT_FONT, size, "") end
 end
 
@@ -206,6 +233,41 @@ local function Paint(parts, color)
     for _, part in ipairs(parts) do part:SetVertexColor(r, g, b, a) end
 end
 
+-- Claude's rounded box: frame.boxFill, and frame.boxBorder when bordered.
+function T.RoundBox(frame, radius, border, layer)
+    layer = layer or "BACKGROUND"
+    frame.boxFill = Layer(frame, layer, 1, border and 1 or 0, border and radius - 1 or radius)
+    frame.boxBorder = border and Layer(frame, layer, 0, 0, radius) or nil
+end
+
+-- Four lines a pixel thick (times thickness), inset from the frame's edges: a frame.
+function T.Edges(frame, inset, layer, sublevel, thickness)
+    local size = T.Pixel(frame) * (thickness or 1)
+    local lines = {}
+    for index, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local line = frame:CreateTexture(nil, layer, nil, sublevel)
+        line:SetTexture(WHITE)
+        local x, y = side[1]:find("LEFT") and inset or -inset, side[1]:find("TOP") and -inset or inset
+        line:SetPoint(side[1], x, y)
+        line:SetPoint(side[2], side[2]:find("LEFT") and inset or -inset, side[2]:find("TOP") and -inset or inset)
+        if index < 3 then line:SetHeight(size) else line:SetWidth(size) end
+        lines[index] = line
+    end
+    return lines
+end
+
+-- A flat box: one plain fill, and a one-pixel line around when bordered (the skins
+-- of other interfaces).
+function T.FlatBox(frame, border, layer, inset)
+    layer, inset = layer or "BACKGROUND", inset or 0
+    local fill = frame:CreateTexture(nil, layer, nil, 1)
+    fill:SetTexture(WHITE)
+    fill:SetPoint("TOPLEFT", inset, -inset)
+    fill:SetPoint("BOTTOMRIGHT", -inset, inset)
+    frame.boxFill = { fill }
+    frame.boxBorder = border and T.Edges(frame, 0, layer, 2) or nil
+end
+
 -- A box filling frame, rounded with Claude's skin, with a thin border when border
 -- is given; role: what it is, for the skins that draw some apart ("window", "button",
 -- "send"). Its colours change with T.PaintBox.
@@ -214,8 +276,7 @@ function T.Box(frame, radius, fill, border, role)
     if skin.Box then
         skin.Box(frame, radius, fill, border, "BACKGROUND", role)
     else
-        frame.boxFill = Layer(frame, "BACKGROUND", 1, border and 1 or 0, border and radius - 1 or radius)
-        if border then frame.boxBorder = Layer(frame, "BACKGROUND", 0, 0, radius) end
+        T.RoundBox(frame, radius, border)
     end
     T.PaintBox(frame, fill, border)
 end
@@ -323,10 +384,12 @@ function T.IconButton(parent, iconName, size, tooltip, onClick, bordered)
     return button
 end
 
--- A pill, its knob on the right and the accent colour when on.
+-- A pill, its knob on the right and the accent colour when on; rounded whatever the
+-- skin's boxes.
 local function Pill(switch)
     switch:SetSize(36, 20)
-    T.Box(switch, 10, "field", "borderStrong")
+    T.RoundBox(switch, 10, true)
+    T.PaintBox(switch, "field", "borderStrong")
     local knob = switch:CreateTexture(nil, "ARTWORK")
     knob:SetTexture(ART .. "Circle32")
     knob:SetSize(14, 14)
@@ -337,6 +400,7 @@ local function Pill(switch)
         knob:SetVertexColor(T.Color(on and "white" or "secondary"))
     end
 end
+T.Pill = Pill
 
 -- A switch, as claude.ai's settings have, or the skin's check box. onChange(on)
 -- after a click.

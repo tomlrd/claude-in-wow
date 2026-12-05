@@ -6,17 +6,73 @@
 
 local addonName, ns = ...
 
-local ipairs, max = ipairs, math.max
+local ceil, floor, ipairs, max = math.ceil, math.floor, ipairs, math.max
 local L, T = ns.L, ns.Theme
 
 local TABS = 128   -- the tabs' column
 local PAD = 20
 local INDENT = 14  -- a module's settings under its name
 local NARROW = 330 -- under this, a menu or a slider goes under its text
+local CARD, CARD_GAP, PICTURE = 96, 10, 54 -- a card's width, between two, its picture's height
 
 ----------------------------------------------------------------------
 -- Rows
 ----------------------------------------------------------------------
+
+-- The choices as cards, under the setting's text: a small picture each
+-- (entry.cards(picture, value) draws it), its name under it, the one picked edged
+-- in the accent. A click picks it.
+local function Cards(parent, entry)
+    local strip = CreateFrame("Frame", nil, parent)
+    strip.cards = {}
+    local height = PICTURE + 12 + 20
+    for index, choice in ipairs(entry.choices()) do
+        local card = CreateFrame("Button", nil, strip)
+        card.value = choice.value
+        card:SetSize(CARD, height)
+        T.Box(card, 6, "chrome", "border")
+        card.picture = CreateFrame("Frame", nil, card)
+        card.picture:SetPoint("TOPLEFT", 6, -6)
+        card.picture:SetPoint("TOPRIGHT", -6, -6)
+        card.picture:SetHeight(PICTURE)
+        entry.cards(card.picture, choice.value)
+        card.name = T.Text(card, "sans", 12, "muted")
+        card.name:SetWordWrap(false)
+        card.name:SetJustifyH("CENTER")
+        card.name:SetPoint("BOTTOMLEFT", 4, 7)
+        card.name:SetPoint("BOTTOMRIGHT", -4, 7)
+        card.name:SetText(choice.label)
+        card:SetScript("OnClick", function(self)
+            ns.SetOption(entry.key, self.value)
+            strip:Mark()
+        end)
+        card:SetScript("OnEnter", function(self) if not self.on then T.PaintBox(self, nil, "borderHover") end end)
+        card:SetScript("OnLeave", function(self) if not self.on then T.PaintBox(self, nil, "border") end end)
+        strip.cards[index] = card
+    end
+
+    function strip:Mark()
+        for _, card in ipairs(self.cards) do
+            card.on = ns.db.options[entry.key] == card.value
+            T.PaintBox(card, nil, card.on and "accent" or "border")
+            card.name:SetTextColor(T.Color(card.on and "title" or "muted"))
+        end
+    end
+
+    -- As many in a line as the width holds: its height.
+    function strip:Layout(width)
+        local across = max(1, floor((width + CARD_GAP) / (CARD + CARD_GAP)))
+        for index, card in ipairs(self.cards) do
+            card:ClearAllPoints()
+            card:SetPoint("TOPLEFT", (index - 1) % across * (CARD + CARD_GAP), -floor((index - 1) / across) * (height + CARD_GAP))
+        end
+        local lines = ceil(#self.cards / across)
+        self:SetSize(width, lines * height + (lines - 1) * CARD_GAP)
+        self:Mark()
+        return lines * height + (lines - 1) * CARD_GAP
+    end
+    return strip
+end
 
 -- A name, a word on it, and on the right a switch, a menu or a slider.
 local function Row(parent, entry, isModule)
@@ -27,6 +83,8 @@ local function Row(parent, entry, isModule)
     row.tip = T.Text(row, "sans", 12, "muted")
     if isModule and entry.fixed then
         row.control = nil
+    elseif entry.cards then
+        row.cards = Cards(row, entry)
     elseif entry.choices then
         row.picker = T.Picker(row, function(self) ns.ToggleMenu(self, ns.ChoiceEntries(entry.key)) end, true)
         row.picker.menuRight = true
@@ -74,6 +132,11 @@ local function Row(parent, entry, isModule)
             else
                 self.control:SetPoint("TOPRIGHT", 0, 0)
             end
+        end
+        if self.cards then
+            self.cards:ClearAllPoints()
+            self.cards:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -height - 10)
+            height = height + 10 + self.cards:Layout(width)
         end
         self:SetSize(width, height)
         return height

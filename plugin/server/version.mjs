@@ -13,3 +13,6 @@ export function manifest() {
 }
 
 export const pluginVersion = () => manifest().version || null;
+
+// The oldest addon this plugin works with: as the repository's package.json says (tests check).
+export const NEEDS_ADDON = '1.0.2';

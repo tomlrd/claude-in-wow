@@ -54,7 +54,7 @@ local frame, title, scroll, content, empty, composer, input, placeholder, sendBu
 local gear, settingsArea, settingsPage, nextButton, tabStrip, plusTab, thinking, photoButton
 local tabButtons = {}
 local thinkTicker
-local HideStrip, Notice, stripMessage -- below
+local HideStrip, Notice, stripMessage, ChangeLanguage -- below
 local settingsShown = false
 local widgets = {}
 local prepared = setmetatable({}, { __mode = "k" }) -- message -> the text to copy, this session
@@ -220,7 +220,7 @@ end
 -- of the last five times, as the silent mode says or from a question sent to
 -- its answer pasted
 -- (ns.db.answerTimes = { free = { ... }, bags = { ... } }).
-local DEFAULT_TIME = { free = 20, bags = 40 }
+local DEFAULT_TIME = { free = 20, bags = 40, test = 5 }
 
 local function AnswerTime(kind)
     kind = kind or "free"
@@ -319,7 +319,7 @@ local STYLE = {
     quote = { 0, "secondary", 10 },
     bullet = { 0, "body", 6 },
     number = { 0, "body", 6 },
-    heading = { 2, "title", 18 },
+    heading = { 2, "heading", 18 },
 }
 local HEADING_GROWTH = { 5, 3, 1 } -- "#", "##", "###" and deeper: points over the body's size
 
@@ -595,10 +595,18 @@ local function LayoutClaude(widget, message, width, isLast)
     widget.copy:ClearAllPoints()
     widget.copy:SetPoint("TOPRIGHT", widget, "TOPLEFT", right + 6, -y - (isLast and 11 or 5))
     widget.copy:Show()
+    local sharing = ns.CanShare()
+    local leftmost = widget.copy
+    if sharing then
+        widget.share:ClearAllPoints()
+        widget.share:SetPoint("RIGHT", widget.copy, "LEFT", -2, 0)
+        widget.share:Show()
+        leftmost = widget.share
+    end
     local deleting = ns.On("deleteButtons")
     if deleting then
         widget.delete.message = message
-        widget.delete:SetPoint("RIGHT", widget.copy, "LEFT", -2, 0)
+        widget.delete:SetPoint("RIGHT", leftmost, "LEFT", -2, 0)
         widget.delete:Show()
     end
     local took = ns.AnswerNote(message)
@@ -607,7 +615,7 @@ local function LayoutClaude(widget, message, width, isLast)
     widget.tookOver.answer = message
     if took then
         local x = isLast and left + 18 + 8 or left
-        widget.took:SetWidth(right - x - 30 - (deleting and widget.delete:GetWidth() + 2 or 0)) -- clear of the buttons
+        widget.took:SetWidth(right - x - 30 - (deleting and widget.delete:GetWidth() + 2 or 0) - (sharing and widget.share:GetWidth() + 2 or 0)) -- clear of the buttons
         widget.took:SetText(took)
         widget.took:ClearAllPoints()
         widget.took:SetPoint("TOPLEFT", x, -y - (isLast and 17 or 10))
@@ -707,6 +715,7 @@ local function NewWidget(index)
     widget.marksChip:HookScript("OnLeave", GameTooltip_Hide)
     widget.copy = T.IconButton(widget, "Copy", 12, L.COPY_ANSWER, function(self) ns.CopyText(ns.PlainOf(self:GetParent().texts), L.COPY_TEXT) end)
     widget.delete = T.IconButton(widget, "Trash", 12, L.DELETE_MESSAGE, function(self) DeleteMessage(self.message) end)
+    widget.share = T.IconButton(widget, "NewChat", 12, L.SHARE_ANSWER, function(self) ns.ShareAnswer(ns.PlainOf(self:GetParent().texts)) end)
     widget.spark = T.Logo(widget, 18)
     widget.took = T.Text(widget, "sans", 11, "muted")
     widget.tookOver = CreateFrame("Frame", nil, widget)
@@ -715,6 +724,7 @@ local function NewWidget(index)
     widget.tookOver:SetScript("OnEnter", function(self) ns.ShowAnswerDetail(self, self.answer) end)
     widget.tookOver:SetScript("OnLeave", GameTooltip_Hide)
     widget.delete:SetFrameLevel(widget.tookOver:GetFrameLevel() + 1) -- clicked, not hovered over
+    widget.share:SetFrameLevel(widget.tookOver:GetFrameLevel() + 1)
 
     widgets[index] = widget
     return widget
@@ -724,6 +734,7 @@ local function Layout(widget, message, width, isLast)
     ReleaseAll(widget)
     widget.texts = {}
     widget.copy:Hide()
+    widget.share:Hide()
     widget.delete:Hide()
     widget.delete:ClearAllPoints()
     widget.bubble:Hide()
@@ -1233,6 +1244,7 @@ local function NoteStatus(extra, picked)
     ns.NotePluginVersion(match(extra, " v=([%d%.]+)"))
     local price = ns.NotePlan(extra)
     ns.db.claudeLanguage = match(extra, " l=(%l%l)") or ns.db.claudeLanguage
+    ChangeLanguage() -- the window "in Claude's language", which this answer says
     if session then
         ns.db.claudeStatus = {
             session = session, questions = tonumber(match(extra, " n=(%d+)")), seconds = seconds, at = time(),
@@ -1287,11 +1299,15 @@ local function TakeMarked(parts, byItself)
         elseif question and part.text ~= "" then
             question.answered = true
             local seconds, model, tokens, cached, detail, price, effort = NoteStatus(part.extra, question.model)
-            if seconds or question.sentAt then NoteAnswerTime(question.kind or "free", seconds or time() - question.sentAt) end
-            local answer = AddMessage({
-                role = "claude", text = part.text, model = model, effort = effort or question.effort, tokens = tokens, cached = cached, detail = detail, price = price,
-            }, tab)
-            ns.NoteUsage(question.text, answer, seconds)
+            if question.kind == "test" then -- the test of the Help tab: the window says how it went
+                AddMessage({ role = "claude", text = format(L.TEST_OK, time() - (question.sentAt or question.at or time())) }, tab)
+            else
+                if seconds or question.sentAt then NoteAnswerTime(question.kind or "free", seconds or time() - question.sentAt) end
+                local answer = AddMessage({
+                    role = "claude", text = part.text, model = model, effort = effort or question.effort, tokens = tokens, cached = cached, detail = detail, price = price,
+                }, tab)
+                ns.NoteUsage(question.text, answer, seconds)
+            end
             taken, lastTab = taken + 1, tabIndex
             shownHere = shownHere or tabIndex == chat.current
             if byItself then tab.unread = not (seen and tabIndex == chat.current) or nil end
@@ -1524,6 +1540,12 @@ local function BuildHeader()
         GameTooltip:Hide()
     end)
 
+    if T.Skin().headerFill then
+        local band = T.Line(header, T.Skin().headerFill)
+        band:SetDrawLayer("BACKGROUND")
+        band:SetPoint("TOPLEFT", 1, -1)
+        band:SetPoint("BOTTOMRIGHT", -1, 0)
+    end
     local divider = T.Line(header)
     divider:SetShown(not T.Skin().noDivider)
     divider:SetHeight(1)
@@ -1710,6 +1732,7 @@ function ns.ApplyOpacity()
 end
 
 local function Build()
+    placed.under, placed.height = nil, nil -- a window built again: its box placed anew
     frame = CreateFrame("Frame", "ClaudeInWoWWindow", UIParent)
     HEADER = T.Skin().header or HEADER
     local place = ns.db and ns.db.claude
@@ -1728,7 +1751,9 @@ local function Build()
     frame:EnableMouse(true)
     T.Box(frame, 14, "page", "border", "window")
     ns.ApplyOpacity()
-    UISpecialFrames[#UISpecialFrames + 1] = "ClaudeInWoWWindow" -- Escape closes it
+    local listed = false -- Escape closes it
+    for _, name in ipairs(UISpecialFrames) do listed = listed or name == "ClaudeInWoWWindow" end
+    if not listed then UISpecialFrames[#UISpecialFrames + 1] = "ClaudeInWoWWindow" end
 
     BuildHeader()
     BuildTabs()
@@ -1840,6 +1865,17 @@ local function CopyInstead(message)
     Show(message)
 end
 
+-- How to send a question again, by its message, until a /reload.
+local again = setmetatable({}, { __mode = "k" })
+
+-- A question whose photo the plugin could not read: sent again once, with more room, its
+-- signal and slot new. False when it cannot be.
+function ns.SendAgain(message)
+    local send = again[message]
+    again[message] = nil
+    return send ~= nil and send()
+end
+
 -- A question prepared (Ask.lua): your message in the conversation, sent in
 -- a photo, or selected for Ctrl+C when no photo can be taken now or the player
 -- prefers so (settings). label: what the bubble says; kind: "free" or "bags";
@@ -1862,7 +1898,7 @@ function ns.ShowCopy(text, label, kind, wanted)
         model = message.model, effort = message.effort, options = options,
         signal = message.signal, slot = message.slot,
     }
-    local function SendIt()
+    local function SendIt(safe)
         local started = ns.TakePhoto(question, function(ok)
             if ok then
                 message.state = "sent"
@@ -1873,10 +1909,28 @@ function ns.ShowCopy(text, label, kind, wanted)
             else
                 CopyInstead(message)
             end
-        end)
-        if not started then CopyInstead(message) end
+        end, nil, safe)
+        if not started and not safe then CopyInstead(message) end
+        return started
+    end
+    again[message] = function()
+        if InCombatLockdown() then return false end
+        local signal, slot = message.signal, message.slot
+        message.received, message.lost = nil, nil
+        ns.TakeChannel(message)
+        if not message.signal then
+            message.signal, message.slot = signal, slot
+            return false
+        end
+        question.signal, question.slot = message.signal, message.slot
+        message.state = "sending"
+        if SendIt(true) then return true end
+        message.state, message.signal, message.slot = "sent", signal, slot
+        question.signal, question.slot = signal, slot
+        return false
     end
     if not ns.db.options.sendByPhoto then return CopyInstead(message) end
+    if kind == "test" then return SendIt() end
     local topics, reads = ns.WhatToRead(message.text, wanted)
     if #topics + #reads == 0 then return SendIt() end
     ns.Gather(topics, function(read)
@@ -1896,6 +1950,36 @@ local function Skins()
     return list
 end
 
+-- A skin's card in the settings: a small window in its own colours, whatever the skin in
+-- use: its top, a title and two lines of an answer, the box to write in and its button.
+local function SkinPicture(picture, key)
+    local skin
+    for _, each in ipairs(T.Skins()) do if each.key == key then skin = each end end
+    local c = skin.colors
+    local function Bar(layer, color, alpha, width, height, point, x, y)
+        local bar = picture:CreateTexture(nil, layer)
+        bar:SetColorTexture(T.Color(color))
+        if alpha then bar:SetAlpha(alpha) end
+        if width then bar:SetSize(width, height) else bar:SetHeight(height) end
+        bar:SetPoint(point, x, y)
+        if not width then bar:SetPoint(point:gsub("LEFT", "RIGHT"), -x, y) end
+        return bar
+    end
+    Bar("BACKGROUND", c.page, nil, nil, 54, "TOPLEFT", 0, 0)
+    Bar("BORDER", c[skin.headerFill] or c.page, nil, nil, 11, "TOPLEFT", 0, 0)
+    if not skin.noDivider then Bar("BORDER", c.border, nil, nil, 1, "TOPLEFT", 0, -11) end
+    Bar("ARTWORK", c.title, 0.8, 22, 2, "TOPLEFT", 6, -5)
+    Bar("ARTWORK", c.heading, nil, 26, 2, "TOPLEFT", 6, -17)
+    Bar("ARTWORK", c.body, 0.45, 56, 2, "TOPLEFT", 6, -23)
+    Bar("ARTWORK", c.body, 0.45, 42, 2, "TOPLEFT", 6, -28)
+    local field = Bar("ARTWORK", c.field, nil, nil, 13, "BOTTOMLEFT", 5, 5)
+    local send = picture:CreateTexture(nil, "OVERLAY")
+    send:SetColorTexture(T.Color(c.send))
+    send:SetSize(12, 7)
+    send:SetPoint("RIGHT", field, "RIGHT", -3, 0)
+    for _, edge in ipairs(T.Edges(picture, 0, "OVERLAY", 1)) do edge:SetVertexColor(T.Color(c.frameLight or c.borderStrong)) end
+end
+
 local function Languages()
     local list = {
         { value = "claude", label = L.LANGUAGE_CLAUDE },
@@ -1905,27 +1989,43 @@ local function Languages()
     return list
 end
 
--- Another language is picked: so too.
-local function LanguageWaits()
-    if ns.LanguageOf(ns.db.options.language) ~= ns.Language() then return L.SKIN_WAITS end
+-- The window built again, as it was (open, on its page, what is typed, the question to
+-- copy), once apply() has changed what it is drawn in. The old one is only hidden: the game
+-- keeps every frame until the interface loads again.
+local function Rebuild(apply)
+    C_Timer.After(0, function() -- out of the click on the old page
+        local shown, onSettings = frame and frame:IsShown(), settingsShown
+        local typed = input and input:GetText() or ""
+        local copying = strip and strip:IsShown() and stripMessage
+        apply()
+        T.Redrawn()
+        if not frame then return end
+        frame:SetScript("OnHide", nil)
+        frame:UnregisterAllEvents()
+        frame:Hide()
+        if menu then menu:Hide() end
+        StopThinking()
+        frame, menu, settingsPage, stripMessage, settingsShown = nil, nil, nil, nil, false
+        tabButtons, widgets = {}, {}
+        Build()
+        input:SetText(typed)
+        if not shown then return end
+        ns.OpenClaude(onSettings and "settings" or nil)
+        if copying then Show(copying) end
+    end)
 end
 
--- Another skin is picked: it waits for the interface to load again.
-local function SkinWaits()
-    if ns.db.options.skin ~= T.Skin().key then return L.SKIN_WAITS end
+-- Another skin is picked: in use at once.
+local function ChangeSkin()
+    if not ns.db.options.skin or ns.db.options.skin == T.Skin().key then return end
+    Rebuild(function() T.UseSkin(ns.db.options.skin) end)
 end
 
-local function ReloadChip(parent)
-    local holder = CreateFrame("Frame", nil, parent)
-    local chip = T.Chip(holder, "Check", L.SKIN_RELOAD, function() ns.ReloadInterface() end, true)
-    chip:SetPoint("TOPLEFT")
-    function holder:Refresh(width)
-        local waits = SkinWaits() ~= nil or LanguageWaits() ~= nil
-        chip:SetShown(waits)
-        self:SetSize(width, waits and 28 or 1)
-        return waits and 28 or 1
-    end
-    return holder
+-- Another language (the player's choice, or Claude's when the window follows it): the
+-- texts in it at once.
+function ChangeLanguage()
+    if ns.LanguageOf(ns.db.options.language) == ns.Language() then return end
+    Rebuild(function() ns.UseLanguage(ns.db.options.language) end)
 end
 
 ns.Module({ key = "deleteButtons", category = "conversation", group = "GROUP_TEXT", order = 80, title = "DELETE_MODULE", tip = "DELETE_MODULE_TIP" })
@@ -1936,9 +2036,8 @@ ns.Module({
 ns.Module({
     key = "window", category = "window", order = 10, fixed = true, title = "WINDOW_MODULE", tip = "WINDOW_MODULE_TIP",
     settings = {
-        { key = "language", label = "LANGUAGE", tip = "LANGUAGE_TIP", default = "claude", choices = Languages, warning = LanguageWaits },
-        { key = "skin", label = "SKIN", tip = "SKIN_TIP", default = "claude", choices = Skins, warning = SkinWaits },
+        { key = "language", label = "LANGUAGE", tip = "LANGUAGE_TIP", default = "claude", choices = Languages, changed = ChangeLanguage },
+        { key = "skin", label = "SKIN", tip = "SKIN_TIP", default = "claude", choices = Skins, cards = SkinPicture, changed = ChangeSkin },
         { key = "opacity", label = "OPTION_OPACITY", tip = "OPTION_OPACITY_TIP", default = 100, slider = { 20, 100, 5 }, changed = ns.ApplyOpacity },
     },
-    custom = ReloadChip,
 })

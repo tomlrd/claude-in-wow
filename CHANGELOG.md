@@ -1,5 +1,19 @@
 # Changes
 
+## 1.0.4
+
+- A "Test the link" button in the Help tab: a test question goes the whole way and the window says where it stops. Claude does not answer it: it uses none of your plan.
+- A photo Claude could not read is sent again by itself, once, with more room.
+- "My evening so far": Claude sums up your evening since you logged in (time, XP, money, quests, levels, deaths, zones).
+- Under an answer, while you are in a group, a button shares its start in the group's chat (settings, Conversation).
+- Something not working? Type /wow-mcp:doctor in Claude Code: it checks everything at once and says what to fix.
+- The skins: Forever, the game's look made quieter; a new one in the manner of EllesmereUI; Modern is now ElvUI. Your choice stays; another skin, or another language for the window, is taken at once, with no reload. In the settings, each skin is a small picture to click.
+- The window in Brazilian Portuguese, Russian, Korean and Simplified Chinese: first translations, your corrections are welcome.
+
+Fixed:
+
+- A Claude session you see no longer stops listening to the game after 4 hours, nor when the computer goes to sleep.
+
 ## 1.0.3
 
 - When a question comes but its photo cannot be read, the window says so and what to do, instead of saying the plugin does not run.

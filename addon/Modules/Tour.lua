@@ -25,6 +25,10 @@ local STEPS = {
 }
 
 local tour, at
+T.OnRedraw(function()
+    if tour then tour:Hide() end
+    tour, at = nil, nil -- built again on the new window, when it is shown
+end)
 
 local function Dark(parent)
     local dark = parent:CreateTexture(nil, "BACKGROUND")

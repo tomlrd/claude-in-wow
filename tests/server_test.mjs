@@ -73,7 +73,7 @@ function startServer(wowDir) {
       ...process.env, CIW_WOW_DIR: wowDir, CIW_CLIPBOARD_FILE: path.resolve('fakewow/clipboard.txt'),
       CIW_CLAUDE: path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake_claude.mjs'),
       CIW_CACHE_S: '0', CIW_CATCH_UP_S: '0', CIW_STARTUP_DIR: path.resolve('fakewow/startup'), CIW_HOME_DIR: path.resolve('fakewow/home'), CLAUDE_CONFIG_DIR: path.resolve('fakewow/claude'), CLAUDE_CODE_SESSION_ID: 'test-session-1', CIW_FRESH_S: process.env.CIW_FRESH_S || '1e12',
-      CIW_SILENT_DIR: path.resolve('fakewow'), CIW_KEY: path.resolve('fakewow/key.txt'), ANTHROPIC_API_KEY: 'sk-of-another-program', FAKE_CLAUDE_LOG: path.resolve('fakewow/claude.log'),
+      CIW_SILENT_DIR: path.resolve('fakewow'), CIW_NO_SCAN: '1', CIW_KEY: path.resolve('fakewow/key.txt'), ANTHROPIC_API_KEY: 'sk-of-another-program', FAKE_CLAUDE_LOG: path.resolve('fakewow/claude.log'),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -117,13 +117,13 @@ ok('ping', (await request('ping')).result, {});
 ok('unknown method', (await request('nope')).error.code, -32601);
 
 const tools = (await request('tools/list')).result.tools;
-ok('tools', tools.map((t) => t.name), ['game_state', 'listen', 'silent_mode', 'answer_to_game', 'read_game', 'game_functions', 'quests', 'find_item', 'inventory', 'lua_errors', 'screenshots', 'addons', 'saved_variables', 'prices', 'quest_info', 'npc_info', 'item_info', 'gathering', 'import_string', 'numbers']);
+ok('tools', tools.map((t) => t.name), ['game_state', 'listen', 'silent_mode', 'doctor', 'answer_to_game', 'read_game', 'game_functions', 'quests', 'find_item', 'inventory', 'lua_errors', 'screenshots', 'addons', 'saved_variables', 'prices', 'quest_info', 'npc_info', 'item_info', 'gathering', 'import_string', 'numbers']);
 ok('read-only, but those that write (the addon\'s own files, the clipboard, their own state)', tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name),
   ['game_state', 'silent_mode', 'answer_to_game', 'read_game', 'quests', 'find_item', 'inventory', 'import_string', 'numbers']);
 ok('those that ask the web', tools.filter((t) => t.annotations.openWorldHint).map((t) => t.name), ['import_string', 'numbers']);
 ok('reading the game: never the chat (other players\' words come only by the player\'s click)', tools.find((t) => t.name === 'read_game').inputSchema.properties.topics.items.enum.includes('chat'), false);
 const { NOT_IN_SILENT_MODE, SILENT_TOOL_NAMES } = await import(pathToFileURL(path.join(pluginDir, 'server/modules.mjs')));
-ok('silent mode: each tool allowed by name or refused', [tools.map((t) => t.name).filter((name) => SILENT_TOOL_NAMES.includes(name) === NOT_IN_SILENT_MODE.has(name)), [...NOT_IN_SILENT_MODE].sort()], [[], ['answer_to_game', 'listen', 'read_game', 'silent_mode']]);
+ok('silent mode: each tool allowed by name or refused', [tools.map((t) => t.name).filter((name) => SILENT_TOOL_NAMES.includes(name) === NOT_IN_SILENT_MODE.has(name)), [...NOT_IN_SILENT_MODE].sort()], [[], ['answer_to_game', 'doctor', 'listen', 'read_game', 'silent_mode']]);
 
 const state = await call('game_state');
 ok('no error', state.isError, false);
@@ -138,6 +138,7 @@ ok('group', state.data.group.members.map((m) => m.name), ['Vex', 'Mira']);
 ok('age', state.data.snapshot.minutesAgo >= 0 && state.data.snapshot.minutesAgo < 5, true);
 ok('counts', [state.data.quests, state.data.questsNotListed, state.data.luaErrors], [3, 1, 2]);
 ok('equipment', state.data.equipment.head.name, 'Chapeau vert de soie');
+ok('the evening so far: since the login', [/^\d+h\d\d$/.test(state.data.session?.lasted), /^[+-]\d+g/.test(state.data.session?.money), typeof state.data.session?.questsTurnedIn, Array.isArray(state.data.session?.zones)], [true, true, 'number', true]);
 
 const quests = await call('quests', { search: 'pylo' });
 ok('search in objectives, accents aside', quests.data.quests.length, 1);
@@ -329,6 +330,9 @@ ok('photo: the question sent from the game', [fresh.data.question?.text, fresh.d
 const listenTool = (await live.call('listen', { after: 5, hours: 0.001 })).data;
 ok('listen: a command to run in the background', [listenTool.command.includes('/server/listen.mjs'), listenTool.command.endsWith('--after 5 --hours 0.001'), listenTool.after],
   [true, true, 5]);
+const forever = (await live.call('listen', { after: 5 })).data;
+ok('listen: no limit by default, and run again when it ends without a question', [forever.command.endsWith('--after 5'), /run the same command again/.test(forever.howTo), /stopped listening/.test(forever.howTo)],
+  [true, true, false]);
 const ANSWER = '## Sacs\n\n- **Vendre** le Minerai de cuivre : 5c, à l\'hôtel des ventes rien de mieux\n\n```\n[claude-in-wow] marques\nvendre 2770 rien de mieux\n```';
 const copied = await live.call('answer_to_game', { text: `\n${ANSWER}\n` });
 ok('answer to the game: in the clipboard as written, accents kept', [copied.data.copied, fs.readFileSync(path.resolve('fakewow/clipboard.txt'), 'utf8')], [true, ANSWER]);
@@ -339,7 +343,7 @@ live.server.stdin.end();
 const listenScript = path.join(pluginDir, 'server/listen.mjs');
 const listenEnv = { ...process.env, CIW_WOW_DIR: wow, CIW_SILENT_DIR: path.resolve('fakewow') }; // not the player's own silent mode
 const listen = (after, hours) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [listenScript, '--after', String(after), '--hours', String(hours)], { env: listenEnv });
+  const child = spawn(process.execPath, [listenScript, '--after', String(after), ...(hours ? ['--hours', String(hours)] : [])], { env: listenEnv });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.on('exit', (code) => resolve({ code, out }));
@@ -367,6 +371,62 @@ const woken = await waiting;
 ok('listen: woken by the next question', [woken.code, woken.out.includes('\nOù est le féticheur Ti\'ik ?\n'), woken.out.includes(`after=${askedAt + 30}`)], [0, true, true]);
 const quiet = await listen(askedAt + 30, 0.0005);
 ok('listen: nothing newer, it stops after the hours given', quiet.out.startsWith('Stopped listening'), true);
+{ // the doctor: everything the answers need at once, each problem with its fix
+  const doctorWow = path.resolve('fakewow/doctor/_forever_');
+  const addonDir = path.join(doctorWow, 'Interface', 'AddOns', 'claude-in-wow');
+  const savedDir = path.join(doctorWow, 'WTF', 'Account', 'ACC', 'SavedVariables');
+  fs.mkdirSync(path.join(addonDir, 'Inbox'), { recursive: true });
+  fs.mkdirSync(savedDir, { recursive: true });
+  fs.mkdirSync(path.join(doctorWow, 'Interface', 'AddOns', 'claude-in-wow_S001'), { recursive: true });
+  const setUp = (version, signals, options) => {
+    fs.writeFileSync(path.join(addonDir, 'claude-in-wow.toc'), `## Title: claude-in-wow\n## Version: ${version}\n`);
+    for (const name of fs.readdirSync(path.join(addonDir, 'Inbox'))) fs.rmSync(path.join(addonDir, 'Inbox', name));
+    for (let n = 1; n <= signals; n += 1) fs.writeFileSync(path.join(addonDir, 'Inbox', `${String(n).padStart(3, '0')}.wav`), '');
+    fs.writeFileSync(path.join(savedDir, 'claude-in-wow.lua'), `ClaudeInWoWDB = { ["options"] = { ${options} }, ["characters"] = { ["Arden - Realm"] = { ["savedAt"] = 1795534000 } }, ["errors"] = { { ["message"] = "Interface/AddOns/claude-in-wow/Modules/Share.lua:12: oops", ["count"] = 1 }, { ["message"] = "Interface/AddOns/Other/x.lua:1: theirs", ["count"] = 2 } } }\n`);
+  };
+  const codes = (checked) => checked.problems.map((problem) => problem.code).filter((code) => !['noClaudeCode', 'notSignedIn'].includes(code)); // Claude Code as the computer has it
+  const doctorServer = startServer(doctorWow);
+  setUp('1.0.1', 10, '["answerBy"] = "session", ["slots"] = 3');
+  const sick = (await doctorServer.call('doctor')).data;
+  ok('doctor: an old addon, its files missing, no session listening, answer addons to make, its Lua errors (not the others\')', [sick.ok, codes(sick), sick.problems.every((problem) => problem.fix), sick.found.games[0].luaErrors, sick.found.games[0].answerAddons],
+    [false, ['oldAddon', 'signals', 'noListener', 'slots', 'luaErrors'], true, 1, 1]);
+  setUp('1.0.2', 250, '["answerBy"] = "session", ["slots"] = 1');
+  const listening = spawn(process.execPath, [listenScript, '--after', '0', '--hours', '0.02'], { env: { ...listenEnv, CIW_WOW_DIR: doctorWow } });
+  const listenFiles = () => { try { return fs.readdirSync(path.resolve('fakewow/listening')); } catch { return []; } };
+  for (let tries = 0; tries < 100 && !listenFiles().length; tries += 1) await new Promise((resolve) => { setTimeout(resolve, 50); });
+  const well = (await doctorServer.call('doctor')).data;
+  ok('doctor: a session listens, the addon as the plugin needs', [codes(well), well.found.sessionsListening, listenFiles()], [['luaErrors'], 1, [`${listening.pid}.json`]]);
+  listening.kill();
+  await new Promise((resolve) => { listening.on('exit', resolve); });
+  ok('doctor: a listening ended without taking its file away is not counted', codes((await doctorServer.call('doctor')).data), ['noListener', 'luaErrors']);
+  setUp('9.0.0', 250, '["slots"] = 1');
+  ok('doctor: the silent mode answers and does not run; the plugin older than the addon', codes((await doctorServer.call('doctor')).data), ['oldPlugin', 'silentOff', 'luaErrors']);
+  doctorServer.server.stdin.end();
+  const { NEEDS_ADDON } = await import(pathToFileURL(path.join(pluginDir, 'server/version.mjs')));
+  ok('doctor: the oldest addon the plugin works with, as package.json says', NEEDS_ADDON, JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).needsAddon);
+}
+{ // a test of the Help tab while it listens: answered there, the next question printed
+  const inbox = path.join(wow, 'Interface', 'AddOns', 'claude-in-wow', 'Inbox');
+  fs.mkdirSync(inbox, { recursive: true });
+  for (const name of ['013.wav', 'a013.wav']) fs.writeFileSync(path.join(inbox, name), '');
+  const waitingTest = listen(askedAt + 30, 0.01);
+  const testFile = path.join(shotsDir, 'WoWScrnShot_test.png'), realFile = path.join(shotsDir, 'WoWScrnShot_after.png');
+  setTimeout(() => questionPhoto(testFile, { id: askedAt + 40, kind: 'test', text: 'Test', at: askedAt + 40, signal: 13 }), 300);
+  setTimeout(() => questionPhoto(realFile, { id: askedAt + 50, kind: 'free', text: 'Et après le test ?', at: askedAt + 50 }), 2500);
+  const afterTest = await waitingTest;
+  ok('listen: a test answered there, without waking the assistant; the next question printed', [afterTest.out.includes('Et après le test ?'), afterTest.out.includes('kind "test"'), fs.statSync(path.join(inbox, '013.wav')).size > 1000, fs.statSync(path.join(inbox, 'a013.wav')).size > 1000], [true, false, true, true]);
+  fs.rmSync(testFile);
+  fs.rmSync(realFile);
+}
+{ // without hours, it keeps waiting
+  const child = spawn(process.execPath, [listenScript, '--after', String(askedAt + 30)], { env: listenEnv });
+  let out = '', ended = false;
+  child.stdout.on('data', (d) => { out += d; });
+  child.on('exit', () => { ended = true; });
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  ok('listen: without hours, it keeps waiting', [ended, out], [false, '']);
+  child.kill();
+}
 fs.rmSync(nextFile);
 
 // Releasing: the packages, and what goes to CurseForge (a server of this computer in its place)
@@ -381,12 +441,12 @@ fs.rmSync(nextFile);
   ok('release: this version is complete', tool('version.mjs').status, 0);
   ok('release: not a version after it', [tool('version.mjs', ['0.0.1']).status, tool('version.mjs', ['new']).status], [1, 1]);
   const next = tool('version.mjs', ['99.1.0', '99.2.0']);
-  ok('release: a new version, and what is missing for it', [next.status, version(), JSON.parse(fs.readFileSync(path.join(copy, 'plugin/.claude-plugin/plugin.json'), 'utf8')).version, (next.stderr.match(/^- /gm) || []).length], [1, '99.1.0', '99.2.0', 6]);
+  ok('release: a new version, and what is missing for it', [next.status, version(), JSON.parse(fs.readFileSync(path.join(copy, 'plugin/.claude-plugin/plugin.json'), 'utf8')).version, (next.stderr.match(/^- /gm) || []).length], [1, '99.1.0', '99.2.0', 10]);
   for (const name of fs.readdirSync(path.join(copy, 'addon/Locales'))) { const f = path.join(copy, 'addon/Locales', name); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('    CHANGES = {\n', '    CHANGES = {\n        "= 99.1.0",\n        "Dit \\"oui\\".",\n')); }
   fs.writeFileSync(path.join(copy, 'CHANGELOG.md'), fs.readFileSync(path.join(copy, 'CHANGELOG.md'), 'utf8').replace('## 1.0.0', '## 99.1.0\n\n- Something new.\n\n## 1.0.0'));
   ok('release: then it is', [tool('version.mjs').status, tool('package.mjs').stdout.trim()], [0, '99.1.0']);
   const told = JSON.parse(fs.readFileSync(path.join(copy, 'dist/release.json'), 'utf8'));
-  ok('release: what the plugins read', [told.addon.version, told.plugin.version, told.notes.frFR, Object.keys(told.notes).length], ['99.1.0', '99.2.0', ['Dit "oui".'], 5]);
+  ok('release: what the plugins read', [told.addon.version, told.plugin.version, told.notes.frFR, Object.keys(told.notes).length], ['99.1.0', '99.2.0', ['Dit "oui".'], 9]);
   const { unzip } = await import(pathToFileURL(path.join(pluginDir, 'server/updates.mjs')));
   const inside = (name) => unzip(fs.readFileSync(path.join(copy, 'dist', name)));
   const field = (files) => /^## X-Install: (.+)$/m.exec(files.find(({ name }) => name === 'claude-in-wow.toc').data.toString())?.[1];
@@ -932,6 +992,12 @@ ok('silent mode: "received" is a short sound', fs.statSync(signal('a007')).size 
   ok('unread: only after the time asked, and not the photos read', [unreadAfter(shotsDir, id - 1), unreadAfter(shotsDir, id)], [[{ id, signal: 11 }], []]);
   fs.rmSync(cutFile);
 }
+{ // the test of the Help tab: answered at once, without Claude
+  for (const file of [signal('012'), signal('a012')]) fs.writeFileSync(file, '');
+  const calls = claudeCalls().length;
+  ask({ at: askedAt + 181, text: 'Test', kind: 'test', signal: 12 });
+  ok('silent mode: a test from the game, answered at once without Claude', [await waitFor(() => fs.statSync(signal('012')).size > 1000), fs.statSync(signal('a012')).size > 1000, claudeCalls().length], [true, true, calls]);
+}
 ok('silent mode: in the game, the signal after the slot', [await waitFor(() => fs.statSync(signal('007')).size > 1000), fs.readFileSync(slot('003'), 'utf8').includes(`ClaudeInWoWInbox = [=[\n[claude-in-wow réponse ${t18.at} `),
   fs.readFileSync(signal('007')).toString('latin1', 0, 4)], [true, true, 'RIFF']);
 ok('silent mode: shown in the game, the clipboard left alone', [await waitFor(() => fs.readFileSync(path.resolve('fakewow/claude-in-wow-silent.log'), 'utf8').includes('Dans le jeu ?')) && await waitFor(() => /answered in \d+ s, in the game \(/.test(fs.readFileSync(path.resolve('fakewow/claude-in-wow-silent.log'), 'utf8'))), clipboardText().includes(`réponse ${t18.at} `)], [true, false]);
@@ -1124,7 +1190,7 @@ ok('slots: none made without the addon', [setSlots(wow, 30), slotDirs().length],
 {
   const { failureText, failureKind } = await import(pathToFileURL(path.join(pluginDir, 'server/messages.mjs')).href);
   ok('messages: why there is no answer', ['spawn claude ENOENT', 'Invalid API key · Please run /login', 'You have hit your limit', 'no answer in time', 'exit 3'].map(failureKind), ['notFound', 'signIn', 'limit', 'late', 'other']);
-  ok('messages: English at first, French for a French game', [failureText('exit 3').split('\n')[0], failureText('exit 3', 'koKR').split('\n')[0], failureText('spawn claude ENOENT', 'frFR').split('\n')[0]],
+  ok('messages: English at first, French for a French game', [failureText('exit 3').split('\n')[0], failureText('exit 3', 'zz').split('\n')[0], failureText('spawn claude ENOENT', 'frFR').split('\n')[0]],
     ['*Claude could not answer: exit 3.*', '*Claude could not answer: exit 3.*', "*Claude n'a pas pu répondre : Claude Code est introuvable sur cet ordinateur.*"]);
   const { languages, say } = await import(pathToFileURL(path.join(pluginDir, 'server/messages.mjs')).href);
   const texts = (code) => JSON.parse(fs.readFileSync(path.join(pluginDir, 'server/locales', `${code}.json`), 'utf8'));
@@ -1136,11 +1202,11 @@ ok('slots: none made without the addon', [setSlots(wow, 30), slotDirs().length],
   setSlots(other, 1);
   const slotToc = fs.readFileSync(path.join(other, 'Interface/AddOns/claude-in-wow_S001/claude-in-wow_S001.toc'), 'utf8');
   ok('messages: the languages, each with every text and its parts', languages().map((code) => [code, Object.keys(texts('en')).filter((name) => parts(texts(code)[name] || '') !== parts(texts('en')[name]) || !texts(code)[name]).length, Object.keys(texts(code)).length]),
-    ['de', 'es', 'fr', 'it'].map((code) => [code, 0, Object.keys(texts('en')).length]));
-  ok('messages: a game\'s language, English where there is none', [say('esMX', 'slotTitle', { number: '007' }), say('ptBR', 'slotTitle', { number: '007' }), say(null, 'nothing')], ['claude-in-wow - respuesta 007', 'claude-in-wow - answer 007', 'nothing']);
+    ['de', 'es', 'fr', 'it', 'ko', 'pt', 'ru', 'zh'].map((code) => [code, 0, Object.keys(texts('en')).length]));
+  ok('messages: a game\'s language, English where there is none', [say('esMX', 'slotTitle', { number: '007' }), say('ptBR', 'slotTitle', { number: '007' }), say('xxXX', 'slotTitle', { number: '007' }), say(null, 'nothing')], ['claude-in-wow - respuesta 007', 'claude-in-wow - resposta 007', 'claude-in-wow - answer 007', 'nothing']);
   const { languageCode } = await import(pathToFileURL(path.join(pluginDir, 'server/language.mjs')).href);
   ok('language: by its code or its name', ['fr-FR', 'Français', 'spanish', 'de', 'klingon', undefined].map(languageCode), ['fr', 'fr', 'es', 'de', null, null]);
-  ok('messages: the answers\' addons in each language', slotToc.match(/## Title-(\w+)/g).join(' '), '## Title-deDE ## Title-esES ## Title-esMX ## Title-frFR ## Title-itIT');
+  ok('messages: the answers\' addons in each language', slotToc.match(/## Title-(\w+)/g).join(' '), '## Title-deDE ## Title-esES ## Title-esMX ## Title-frFR ## Title-itIT ## Title-koKR ## Title-ptBR ## Title-ruRU ## Title-zhCN ## Title-zhTW');
   ok('silent mode: the player wants it', JSON.parse(fs.readFileSync(path.resolve('fakewow/claude-in-wow-silent.json'), 'utf8')).wanted, true);
   if (process.platform === 'win32') {
     const vbs = path.resolve('fakewow/startup/claude-in-wow.vbs');

@@ -165,6 +165,16 @@ local function Show(shown)
     ns.UpdateOpenButton()
 end
 
+-- Drawn again (another skin or language): the minimap's button keeps the game's art, its spark repainted; the one
+-- on the screen, a box of the skin, made again.
+T.OnRedraw(function()
+    if button then button.icon:SetVertexColor(T.Color("clay")) end
+    if not screen then return end
+    screen:Hide()
+    screen = nil
+    Show(ns.On("minimapButton"))
+end)
+
 -- Once the saved data is loaded (Main.lua).
 function ns.RegisterMinimapButton()
     Show(ns.On("minimapButton"))

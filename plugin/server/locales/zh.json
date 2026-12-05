@@ -1,0 +1,19 @@
+{
+  "failed": "Claude 无法回答：{why}",
+  "notFound": "在这台电脑上没有找到 Claude Code。",
+  "notFoundFix": "请安装它（claude.com/claude-code），然后在其中让 Claude 重新启动静默模式。",
+  "signIn": "Claude Code 没有登录。",
+  "signInFix": "在终端中输入 `claude auth login`，然后再问一次。",
+  "key": "你的 API 密钥被拒绝。",
+  "keyFix": "在 Claude Code 中输入 /wow-mcp:setup：它会给出更换密钥的命令。",
+  "credit": "你的 API 账户余额已用完。",
+  "creditFix": "请在 Anthropic Console 中充值，然后再问一次。",
+  "limit": "你的套餐已达到上限。",
+  "limitFix": "等额度清零后再问（设置，用量），或换用较轻的模型。",
+  "late": "回答耗时过长。",
+  "lateFix": "再问一次，可以缩短问题或降低思考强度。",
+  "other": "{error}。",
+  "otherFix": "再问一次；如果问题持续，请查看设置中的帮助标签页。",
+  "slotTitle": "claude-in-wow - 回答 {number}",
+  "slotNotes": "存放一条正在送往游戏的 Claude 回答。请保持启用。"
+}

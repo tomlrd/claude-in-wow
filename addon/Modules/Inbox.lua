@@ -331,6 +331,7 @@ local function ListenReceived(question)
         if question.received ~= true then return end
         C_Timer.After(UNREAD - HEARD, function()
             if not C_Sound.IsPlaying(handle) then return end
+            if ns.SendAgain(question) then return end -- once, with more room
             question.unreadable = true
             ns.RenderClaude()
         end)

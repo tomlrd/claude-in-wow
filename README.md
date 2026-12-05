@@ -3,7 +3,7 @@
 [![tests](https://github.com/tomlrd/claude-in-wow/actions/workflows/test.yml/badge.svg)](https://github.com/tomlrd/claude-in-wow/actions/workflows/test.yml)
 [![license](https://img.shields.io/badge/license-all%20rights%20reserved-555)](LICENSE)
 [![WoW](https://img.shields.io/badge/WoW-Retail%20%C2%B7%20Classic%20%C2%B7%20Forever-148EFF)](#)
-[![languages](https://img.shields.io/badge/languages-EN%20FR%20DE%20ES%20IT-brightgreen)](TRANSLATING.md)
+[![languages](https://img.shields.io/badge/languages-EN%20FR%20DE%20ES%20IT%20PT%20RU%20KO%20ZH-brightgreen)](TRANSLATING.md)
 [![Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-D97757?logo=claude&logoColor=white)](https://claude.com/claude-code)
 [![Lire en français](https://img.shields.io/badge/-Lire%20en%20fran%C3%A7ais-555)](README.fr.md)
 [![release](https://img.shields.io/github/v/release/tomlrd/claude-in-wow)](https://github.com/tomlrd/claude-in-wow/releases)
@@ -21,7 +21,7 @@ Ask [Claude](https://claude.com) about your World of Warcraft game, **from the g
 
 It is two things that go together:
 
-- **the addon** (`addon/`), in the game: the window, what is read from the game, what is drawn. Retail, the Classic versions and WoW Forever, in English, French, German, Spanish and Italian;
+- **the addon** (`addon/`), in the game: the window, what is read from the game, what is drawn. Retail, the Classic versions and WoW Forever, in English, French, German, Spanish, Italian, Brazilian Portuguese, Russian, Korean and Simplified Chinese;
 - **the plugin** (`plugin/`), on your computer: a [Claude Code](https://claude.com/claude-code) plugin that receives your questions, gives Claude the state of your game, and puts the answers in the game.
 
 It only proposes. It plays nothing in your place: one click is one action, and nothing that loses something has a button.
@@ -36,6 +36,8 @@ It only proposes. It plays nothing in your place: one click is one action, and n
 
 **Updates.** The silent mode looks for new versions once a day and the addon tells you (settings, Updates): it updates the plugin by itself, or at your click. Without the silent mode, have Claude Code do it: `/wow-mcp:setup` offers to turn on its auto-update; or `/plugin`, **Marketplaces** tab, `claude-in-wow`, turn it on; or type `claude plugin update wow-mcp@claude-in-wow` in a terminal. The addon updates through CurseForge.
 
+**Nothing comes back?** Type `/wow-mcp:doctor` in Claude Code: it checks everything at once and says what to fix.
+
 Each answer uses your own Claude plan, or your API key (kept encrypted on your computer, given to Claude Code alone). The answers come even with no Claude window open: a hidden program waits for your questions (the silent mode). Or talk to a Claude session you see: you choose, in the addon's settings. It works on Windows; on macOS it should, tell us how it goes.
 
 ## What is read, and where it goes
@@ -46,7 +48,7 @@ How the two parts talk: [docs/protocol.md](docs/protocol.md).
 
 ## Taking part
 
-Bugs, ideas, translations and code are welcome: [CONTRIBUTING.md](CONTRIBUTING.md), [TRANSLATING.md](TRANSLATING.md).
+Bugs, ideas, translations and code are welcome: [CONTRIBUTING.md](CONTRIBUTING.md), [TRANSLATING.md](TRANSLATING.md). You play in Brazilian Portuguese, Russian, Korean or Chinese? Those are first translations, not yet read by a native speaker: tell us what sounds wrong.
 
 ## License
 

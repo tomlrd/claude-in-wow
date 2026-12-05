@@ -19,12 +19,14 @@ An addon reads no file and reaches no network while the game runs. Everything be
 
 ## From the plugin to the game: a sound and an addon
 
-- **A signal**: `Inbox\NNN.wav` are empty when the game starts. The plugin fills one; played, an empty one is over at once, a filled one is still playing a moment later. `Inbox\aNNN.wav` says the same way that a question was received; filled with a longer sound (still playing after a second and a half), that its photo came but could not be read (the photo's header carries the question's signal for it). They are listened to every second, while something is due and the whole time a session the player sees answers.
+- **A signal**: `Inbox\NNN.wav` are empty when the game starts. The plugin fills one; played, an empty one is over at once, a filled one is still playing a moment later. `Inbox\aNNN.wav` says the same way that a question was received; filled with a longer sound (still playing after a second and a half), that its photo came but could not be read (the photo's header carries the question's signal for it). The addon then sends the question again, once, with a new signal and slot and more room on the screen (wider margins, shorter rows further apart, the header saying so). They are listened to every second, while something is due and the whole time a session the player sees answers.
 - **A slot**: each `claude-in-wow_SNNN` is an addon loaded on demand, of one Lua file. The plugin writes the answer there, the addon loads it. Each is read once until the next `/reload`.
 
 Without them (the sound off, no slot left) the answer is in the clipboard, for the player to paste.
 
 ## Updates
+
+A photo whose question is of kind `test` (the Help tab's button) is received and answered at once by whichever answers (the silent mode, or `listen.mjs` for a session the player sees, which goes on waiting), without Claude: the answer is the mark alone and `test`, and the window writes what it says.
 
 A photo whose question is of kind `update` (`update: { check, from }`) asks the plugin, not Claude, to look for one or to update. The answer, in the question's slot, and what is out, in the addon `claude-in-wow_News` read at each login or reload, are the same text: `[claude-in-wow update]`, then `name=value` lines (`addon`, `plugin`, `pluginNow`, `waits`, `addonState`, `pluginState`, `checked`, `notes.<language>`). What is out is read from `release.json`, in the releases that `tools/package.mjs` prepares.
 

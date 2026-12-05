@@ -39,6 +39,8 @@ ns.Locale("enUS", {
     ASK_QUESTS = "Where should I go next for my quests, and in what order?",
     ASK_LEVEL = "What is best to do at my level right now: zones, quests, dungeons, professions? Give me an order.",
     ASK_GEAR = "Which pieces of my gear are the weakest, and where can I get better ones at my level?",
+    SUGGEST_SESSION = "My evening so far",
+    ASK_SESSION = "What have I done since I logged in? Sum up my evening: time played, XP, money, quests, levels.",
     NEW_CHAT = "New chat",
     CLOSE = "Close",
     CANCEL = "Cancel",
@@ -70,6 +72,10 @@ ns.Locale("enUS", {
     DELETE_MESSAGE = "Delete it from the conversation",
     DELETE_MODULE = "Delete buttons",
     DELETE_MODULE_TIP = "A button by each question and answer to take it out of the conversation (Claude still remembers it).",
+    SHARE_ANSWER = "Share in the group's chat",
+    SHARE_MODULE = "Share with the group",
+    SHARE_MODULE_TIP = "Under an answer, while you are in a group, a button says its start in the group's chat, in one message, at your click only.",
+    SHARE_FAILED = "The game did not let this message go to the group's chat.",
     COPY_STRING = "The string, selected: Ctrl+C",
     COPIED_STRING = "String copied: paste it in the addon",
     BUTTON_WHISPER = "Whisper to %s",
@@ -93,6 +99,9 @@ ns.Locale("enUS", {
     TOPICS = { chat = "Recent chat", achievements = "achievements", calendar = "calendar", currencies = "currencies", friends = "friends", groups = "group finder", guild = "guild", lockouts = "instances", played = "time played", recipes = "recipes", reputations = "reputations", spells = "spells", stats = "character sheet", talents = "talents" },
     NOT_RECEIVED = "Claude has not received this question: the plugin does not seem to run",
     NOT_READ = "Claude got this question but could not read its photo: send it again",
+    TEST_QUESTION = "Test: does the link with Claude work?",
+    TEST_OK = "It works: your question came, its photo was read and the answer came back in %d s. Claude did not answer it, so the test uses none of your plan.",
+    TEST_NO_PHOTO = "The test needs \"Send by photo\" on (settings, tab Questions).",
     NEXT_HELP = "What to do",
     ANSWER_CAME = "Claude has answered: the answer is in its window.",
     NEXT_PASTE = "Paste Claude's answer (Ctrl+V)",
@@ -269,8 +278,6 @@ ns.Locale("enUS", {
     WORLD_HARDCORE = "Hardcore",
 
     -- Window\Skins\Modern.lua
-    SKIN_MODERN = "Modern",
-    SKIN_LEGACY = "Legacy",
 
     -- Window\Look.lua
     LOOK = "Look",
@@ -294,8 +301,7 @@ ns.Locale("enUS", {
     WINDOW_MODULE = "Appearance",
     WINDOW_MODULE_TIP = "How the window looks.",
     SKIN = "Skin",
-    SKIN_TIP = "Claude, the game's own look, or a flat modern one. Your margins, fonts and sizes stay.",
-    SKIN_WAITS = "Taken when the interface loads again.",
+    SKIN_TIP = "Claude, Forever (the game's look, quieter), or in the manner of EllesmereUI or ElvUI. Your margins, fonts and sizes stay.",
     SKIN_RELOAD = "Reload the interface",
 
     -- Modules\Claude.lua
@@ -462,6 +468,7 @@ ns.Locale("enUS", {
     HELP_UNHEARD_FIRST = "Your question was not received, and nothing has ever answered here: Node.js, which the plugin runs on, may be missing. In Claude Code, type /wow-mcp:setup: it checks, and offers to install it.",
     HELP_STEPS = "To get answers",
     HELP_COPY = "Copy %s",
+    HELP_TEST = "Test the link",
     HELP_LIST = { "Install Claude Code (claude.com/claude-code) and sign in with your Claude account (an active plan), or use an API key, paid by use: step 3 tells how. The plugin also runs on Node.js (nodejs.org): step 3 offers to install it when it is missing.", "In Claude Code, add the plugin: its two commands are on the addon's page.", "In Claude Code, type /wow-mcp:setup. It checks everything and starts the answers.", "Quit the game and start it again, once: it then finds where the answers come.", "Ask a question here. A picture of the screen goes by: it carries your question to Claude." },
     HELP_WRONG = "When nothing answers",
     HELP_WRONG_LIST = { "Never an answer: Node.js may be missing on your computer. In Claude Code, type /wow-mcp:setup: it checks, and offers to install it.", "The question was not received: the plugin is stopped (the computer was restarted?). Open Claude Code, and ask Claude to start the silent mode.", "It was received, but no answer comes: Claude may be searching; after six minutes, it says why here.", "The answer does not show by itself: press Ctrl+V here, it is in the clipboard. The game's sound must be on, and a /reload frees the answers' addons once all are used.", "Claude Code is not signed in: in a terminal, type claude auth login.", "Something else: ask Claude, in Claude Code, to check claude-in-wow." },
@@ -500,6 +507,15 @@ ns.Locale("enUS", {
     UPDATE_PLUGIN_FAILED = "Claude Code could not update the plugin.",
     UPDATE_PLUGIN_ADDONFIRST = "The plugin waits for the addon to be updated first.",
     CHANGES = {
+        "= 1.0.4",
+        "A \"Test the link\" button in the Help tab: a test question goes the whole way and the window says where it stops. Claude does not answer it: it uses none of your plan.",
+        "A photo Claude could not read is sent again by itself, once, with more room.",
+        "\"My evening so far\": Claude sums up your evening since you logged in (time, XP, money, quests, levels, deaths, zones).",
+        "Under an answer, while you are in a group, a button shares its start in the group's chat (settings, Conversation).",
+        "Something not working? Type /wow-mcp:doctor in Claude Code: it checks everything at once and says what to fix.",
+        "The skins: Forever, the game's look made quieter; a new one in the manner of EllesmereUI; Modern is now ElvUI. Your choice stays; another skin, or another language for the window, is taken at once, with no reload. In the settings, each skin is a small picture to click.",
+        "The window in Brazilian Portuguese, Russian, Korean and Simplified Chinese: first translations, your corrections are welcome.",
+        "A Claude session you see no longer stops listening to the game after 4 hours, nor when the computer goes to sleep.",
         "= 1.0.3",
         "When a question comes but its photo cannot be read, the window says so and what to do, instead of saying the plugin does not run.",
         "/wow-mcp:setup offers to let the plugin update by itself.",

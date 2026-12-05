@@ -505,7 +505,8 @@ export function waitForPhoto(dir, look, ms, quietMs = QUIET_MS) {
     if (check()) return;
     watch = watchFolder(dir, check, quietMs);
     safety = setInterval(check, SAFETY_MS);
-    deadline = setTimeout(() => finish(check()), ms);
+    // no deadline when none is given (or past what a timer holds, 24 days)
+    if (ms > 0 && ms < 2 ** 31) deadline = setTimeout(() => finish(check()), ms);
   });
 }
 

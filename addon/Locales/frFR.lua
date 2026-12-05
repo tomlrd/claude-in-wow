@@ -38,6 +38,8 @@ ns.Locale("frFR", {
     ASK_QUESTS = "Où dois-je aller ensuite pour mes quêtes, et dans quel ordre ?",
     ASK_LEVEL = "Que faire de mieux à mon niveau en ce moment : zones, quêtes, donjons, métiers ? Donne-moi un ordre.",
     ASK_GEAR = "Quelles pièces de mon équipement sont les plus faibles, et où en trouver de meilleures à mon niveau ?",
+    SUGGEST_SESSION = "Mon bilan de ce soir",
+    ASK_SESSION = "Qu'est-ce que j'ai fait depuis ma connexion ? Fais le bilan de ma soirée : temps de jeu, XP, or, quêtes, niveaux.",
     NEW_CHAT = "Nouvelle conversation",
     CLOSE = "Fermer",
     CANCEL = "Annuler",
@@ -69,6 +71,10 @@ ns.Locale("frFR", {
     DELETE_MESSAGE = "Le supprimer de la conversation",
     DELETE_MODULE = "Boutons pour supprimer",
     DELETE_MODULE_TIP = "Un bouton à côté de chaque question et réponse pour la retirer de la conversation (Claude, lui, s'en souvient).",
+    SHARE_ANSWER = "Partager dans la discussion du groupe",
+    SHARE_MODULE = "Partager avec le groupe",
+    SHARE_MODULE_TIP = "Sous une réponse, quand vous êtes en groupe, un bouton en dit le début dans la discussion du groupe, en un message, à votre clic seulement.",
+    SHARE_FAILED = "Le jeu n'a pas laissé ce message partir dans la discussion du groupe.",
     COPY_STRING = "La string, sélectionnée : Ctrl+C",
     COPIED_STRING = "String copiée : collez-la dans l'addon",
     BUTTON_WHISPER = "Chuchoter à %s",
@@ -92,6 +98,9 @@ ns.Locale("frFR", {
     TOPICS = { chat = "Chat récent", achievements = "hauts faits", calendar = "calendrier", currencies = "monnaies", friends = "amis", groups = "recherche de groupe", guild = "guilde", lockouts = "instances", played = "temps de jeu", recipes = "recettes", reputations = "réputations", spells = "sorts", stats = "feuille de personnage", talents = "talents" },
     NOT_RECEIVED = "Claude n'a pas reçu cette question : le plugin ne semble pas tourner",
     NOT_READ = "Claude a reçu cette question mais n'a pas pu lire sa photo : renvoyez-la",
+    TEST_QUESTION = "Test : la liaison avec Claude marche-t-elle ?",
+    TEST_OK = "Ça marche : votre question est arrivée, sa photo a été lue et la réponse est revenue en %d s. Claude n'y a pas répondu : le test ne prend rien sur votre forfait.",
+    TEST_NO_PHOTO = "Le test a besoin d'« Envoyer par photo » (réglages, onglet Questions).",
     NEXT_HELP = "Que faire",
     ANSWER_CAME = "Claude a répondu : la réponse est dans sa fenêtre.",
     NEXT_PASTE = "Coller la réponse de Claude (Ctrl+V)",
@@ -254,8 +263,6 @@ ns.Locale("frFR", {
     WORLD_SERVER_KIND = "Serveur %s %s",
 
     -- Window\Skins\Modern.lua
-    SKIN_MODERN = "Moderne",
-    SKIN_LEGACY = "Classique",
 
     -- Window\Look.lua
     LOOK = "Apparence",
@@ -278,8 +285,7 @@ ns.Locale("frFR", {
     -- Window\ClaudeWindow.lua
     WINDOW_MODULE = "Apparence",
     WINDOW_MODULE_TIP = "L'aspect de la fenêtre.",
-    SKIN_TIP = "Claude, celui du jeu, ou un moderne, plat. Vos marges, polices et tailles restent.",
-    SKIN_WAITS = "Appliqué au prochain chargement de l'interface.",
+    SKIN_TIP = "Claude, Forever (celui du jeu, plus sobre), ou à la manière d'EllesmereUI ou d'ElvUI. Vos marges, polices et tailles restent.",
     SKIN_RELOAD = "Recharger l'interface",
 
     -- Modules\Claude.lua
@@ -441,6 +447,7 @@ ns.Locale("frFR", {
     HELP_UNHEARD_FIRST = "Votre question n'a pas été reçue, et rien n'a encore jamais répondu ici : Node.js, dont le plugin a besoin, manque peut-être. Dans Claude Code, tapez /wow-mcp:setup : il vérifie, et propose de l'installer.",
     HELP_STEPS = "Pour avoir des réponses",
     HELP_COPY = "Copier %s",
+    HELP_TEST = "Tester la liaison",
     HELP_LIST = { "Installez Claude Code (claude.com/claude-code) et connectez-vous avec votre compte Claude (un forfait actif), ou utilisez une clé API, payée à l'usage : l'étape 3 dit comment. Le plugin a aussi besoin de Node.js (nodejs.org) : l'étape 3 propose de l'installer s'il manque.", "Dans Claude Code, ajoutez le plugin : ses deux commandes sont sur la page de l'addon.", "Dans Claude Code, tapez /wow-mcp:setup. Il vérifie tout et lance les réponses.", "Quittez le jeu et relancez-le, une fois : il trouve alors par où arrivent les réponses.", "Posez une question ici. Une image passe à l'écran : elle porte votre question à Claude." },
     HELP_WRONG = "Quand rien ne répond",
     HELP_WRONG_LIST = { "Jamais de réponse : Node.js manque peut-être sur votre ordinateur. Dans Claude Code, tapez /wow-mcp:setup : il vérifie, et propose de l'installer.", "La question n'a pas été reçue : le plugin est arrêté (l'ordinateur a redémarré ?). Ouvrez Claude Code et demandez à Claude de lancer le mode silencieux.", "Elle a été reçue, mais rien n'arrive : Claude cherche peut-être ; au bout de six minutes, il dit pourquoi ici.", "La réponse ne s'affiche pas seule : appuyez sur Ctrl+V ici, elle est dans le presse-papiers. Le son du jeu doit être activé, et un /reload libère les addons de réponse quand tous ont servi.", "Claude Code n'est pas connecté : dans un terminal, tapez claude auth login.", "Autre chose : dans Claude Code, demandez à Claude de vérifier claude-in-wow." },
@@ -479,6 +486,15 @@ ns.Locale("frFR", {
     UPDATE_PLUGIN_FAILED = "Claude Code n'a pas pu mettre le plugin à jour.",
     UPDATE_PLUGIN_ADDONFIRST = "Le plugin attend que l'addon soit mis à jour d'abord.",
     CHANGES = {
+        "= 1.0.4",
+        "Un bouton « Tester la liaison » dans l'onglet Aide : une question de test fait tout le chemin et la fenêtre dit où il s'arrête. Claude n'y répond pas : elle ne prend rien sur votre forfait.",
+        "Une photo que Claude n'a pas pu lire est renvoyée toute seule, une fois, avec plus de place.",
+        "« Mon bilan de ce soir » : Claude résume votre soirée depuis votre connexion (temps, XP, or, quêtes, niveaux, morts, zones).",
+        "Sous une réponse, quand vous êtes en groupe, un bouton en partage le début dans la discussion du groupe (réglages, Conversation).",
+        "Quelque chose ne marche pas ? Tapez /wow-mcp:doctor dans Claude Code : il vérifie tout d'un coup et dit quoi corriger.",
+        "Les skins : Forever, celui du jeu rendu plus sobre ; un nouveau à la manière d'EllesmereUI ; Moderne s'appelle maintenant ElvUI. Votre choix reste ; un autre skin, ou une autre langue pour la fenêtre, est pris aussitôt, sans recharger l'interface. Dans les réglages, chaque skin est une petite image sur laquelle cliquer.",
+        "La fenêtre en portugais du Brésil, russe, coréen et chinois simplifié : premières traductions, vos corrections sont les bienvenues.",
+        "Une session Claude que vous voyez n'arrête plus d'écouter le jeu au bout de 4 heures, ni quand l'ordinateur se met en veille.",
         "= 1.0.3",
         "Quand une question arrive mais que sa photo est illisible, la fenêtre le dit, avec quoi faire, au lieu de dire que le plugin ne tourne pas.",
         "/wow-mcp:setup propose que le plugin se mette à jour tout seul.",

@@ -43,7 +43,7 @@ withLua('texts', 'locales_test.lua', [addon]);
 for (const version of ['live', 'classic', 'classic_titan', 'classic_anniversary', 'classic_era', 'forever']) {
   withLua(`version ${version}`, 'versions_test.lua', [addon, 'versions.lua', version]);
 }
-for (const language of ['enUS', 'deDE', 'esES', 'itIT']) {
+for (const language of ['enUS', 'deDE', 'esES', 'itIT', 'ptBR', 'ruRU', 'koKR', 'zhCN']) {
   withLua(`language ${language}`, 'versions_test.lua', [addon, 'versions.lua', 'forever'], { CIW_LOCALE: language });
 }
 withLua('addon', 'addon_test.lua', [addon, saved]);

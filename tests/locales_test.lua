@@ -4,7 +4,7 @@
 -- lua locales_test.lua <addon folder> [a language, to list what it lacks]
 
 local folder, shown = arg and arg[1] or ..., arg and arg[2]
-local LANGUAGES = { "frFR", "deDE", "esES", "itIT" }
+local LANGUAGES = { "frFR", "deDE", "esES", "itIT", "ptBR", "ruRU", "koKR", "zhCN" }
 local failed, passed = 0, 0
 
 local function Read(code)

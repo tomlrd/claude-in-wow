@@ -3,7 +3,7 @@
 -- some away, puts them in order, and gets the first ones back (the settings' tab on the
 -- questions).
 --   ns.db.shortcuts = { { kind, label, text, icon, menu (false: not in the menu) } }, nil while they are the first ones.
---   kind: "bags", "quests", "level", "gear" (the first ones: their own name and question in the player's
+--   kind: "bags", "quests", "level", "gear", "session" (the first ones: their own name and question in the player's
 --   language, until they are written over), "question" (the player's)
 
 local addonName, ns = ...
@@ -21,9 +21,10 @@ local KINDS = {
     quests = { icon = "MapPin", label = "SUGGEST_QUESTS", text = "ASK_QUESTS" },
     level = { icon = "Clipboard", label = "SUGGEST_LEVEL", text = "ASK_LEVEL" },
     gear = { icon = "Check", label = "SUGGEST_GEAR", text = "ASK_GEAR" },
+    session = { icon = "NewChat", label = "SUGGEST_SESSION", text = "ASK_SESSION" }, -- the evening so far (Session.lua)
     question = { icon = "ArrowUp" },
 }
-local FIRST = { "bags", "quests", "level", "gear" }
+local FIRST = { "bags", "quests", "level", "gear", "session" }
 
 local function Kind(item)
     return KINDS[item.kind] or KINDS.question

@@ -47,7 +47,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { answerMark, playReceived, toClipboard } from './clipboard.mjs';
-import { acknowledge, channelOf, deliver, tellUnread, tidy, withdraw } from './deliver.mjs';
+import { acknowledge, answerTest, channelOf, deliver, isTest, tellUnread, tidy, withdraw } from './deliver.mjs';
 import { flavorOf } from './flavors.mjs';
 import { loadData, screenshotsDir, servedGames } from './game.mjs';
 import { failureText } from './messages.mjs';
@@ -226,6 +226,11 @@ function watch(wowDir) {
         continue;
       }
       if (bySession(question)) continue; // a session the player sees answers it
+      if (isTest(question)) {
+        const { delivered } = answerTest(wowDir, question, at);
+        log(`a test from the game: ${delivered ? 'answered' : 'not put in the game'}`);
+        continue;
+      }
       acknowledge(wowDir, question);
       queue.push({ question, at, wowDir });
     }

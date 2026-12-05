@@ -179,6 +179,7 @@ local BARS = {
     { key = "barSession", fill = SessionBar, tip = SessionTip, click = function() ns.OpenOptions("usage") end },
 }
 local bars -- the frames, once the window is built
+T.OnRedraw(function() bars = nil end) -- built again with the window
 
 local function NewBar(parent, spec)
     local bar = CreateFrame("Button", nil, parent)

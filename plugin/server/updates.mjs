@@ -111,7 +111,7 @@ function isDevelopment(dir) {
 }
 
 // The marketplace this plugin was installed from; null for a copy read where it is.
-function marketplace() {
+export function marketplace() {
   const [, name] = /[\\/]cache[\\/]([\w.-]+)[\\/]wow-mcp[\\/]\d+(?:\.\d+)*$/.exec(ROOT) || [];
   return name || null;
 }

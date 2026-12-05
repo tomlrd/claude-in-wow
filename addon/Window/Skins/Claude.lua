@@ -13,6 +13,7 @@ ns.Theme.AddSkin({
         chip = { 0x26, 0x26, 0x24 },      -- buttons
         text = { 0xFA, 0xF9, 0xF5 },
         title = { 0xFA, 0xF9, 0xF5 },     -- titles, the settings' names
+        heading = { 0xFA, 0xF9, 0xF5 },   -- the titles in Claude's answers
         label = { 0xC2, 0xC0, 0xB6 },     -- on buttons
         body = { 0xE4, 0xE1, 0xD6 },      -- Claude's answers, a shade under white so that bold shows
         secondary = { 0xC2, 0xC0, 0xB6 },

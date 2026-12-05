@@ -211,6 +211,7 @@ IsInInstance = function() return true, "party" end
 GetInstanceInfo = function() return "Maraudon", "party", 1, "Normal" end
 GetNumGroupMembers = function() return 3 end
 IsInRaid = function() return false end
+IsInGroup = function() return GetNumGroupMembers() > 0 end
 UnitExists = function(unit) return unit == "party1" or unit == "party2" end
 UnitIsUnit = function(a, b) return a == b end
 UnitGroupRolesAssigned = function(unit) return unit == "party1" and "TANK" or "HEALER" end
@@ -739,7 +740,7 @@ do -- the buttons of an empty conversation
         for index, shortcut in ipairs(ns.Shortcuts()) do list[index] = shortcut.label end
         return table.concat(list, " | ")
     end
-    ok("the first ones", labels(), "Trier mes sacs | Mes quêtes | Que faire à mon niveau | Améliorer mon équipement")
+    ok("the first ones", labels(), "Trier mes sacs | Mes quêtes | Que faire à mon niveau | Améliorer mon équipement | Mon bilan de ce soir")
     local asked
     local keptAsk = ns.Ask
     ns.Ask = function(kind, question) asked = kind .. ": " .. tostring(question) end
@@ -748,13 +749,13 @@ do -- the buttons of an empty conversation
     ns.EditShortcuts()
     local rows = {}
     for _, f in ipairs(frames) do if f.away and f.up and f.text and f.label then rows[#rows + 1] = f end end
-    ok("a row for each, its name and its question", #rows .. " " .. rows[1].label.edit.text .. " | " .. rows[1].text.edit.text, "4 Trier mes sacs | Que faire de tous ces objets ? Lesquels garder sur moi, mettre en banque, vendre ou détruire ?")
+    ok("a row for each, its name and its question", #rows .. " " .. rows[1].label.edit.text .. " | " .. rows[1].text.edit.text, "5 Trier mes sacs | Que faire de tous ces objets ? Lesquels garder sur moi, mettre en banque, vendre ou détruire ?")
     rows[1].text.edit.text = "Que vendre ?"
     rows[1].text.edit.scripts.OnTextChanged(rows[1].text.edit, true)
     rows[1].label.edit.text = "Vendre"
     rows[1].label.edit.scripts.OnTextChanged(rows[1].label.edit, true)
     ns.Shortcuts()[1].run()
-    ok("written over: its name and its question", labels() .. " > " .. asked, "Vendre | Mes quêtes | Que faire à mon niveau | Améliorer mon équipement > bags: Que vendre ?")
+    ok("written over: its name and its question", labels() .. " > " .. asked, "Vendre | Mes quêtes | Que faire à mon niveau | Améliorer mon équipement | Mon bilan de ce soir > bags: Que vendre ?")
     ns.Shortcuts()[3].run()
     ok("what to do at one's level", asked, "free: Que faire de mieux à mon niveau en ce moment : zones, quêtes, donjons, métiers ? Donne-moi un ordre.")
     do -- its icon, the player's
@@ -768,19 +769,19 @@ do -- the buttons of an empty conversation
         GetCursorInfo = function() if held then return held[1], held[2] end end
         ClearCursor = function() held = nil end
         C_Item.GetItemIconByID = function(id) return id + 100000 end
-        ok("the first icons", icons(), "Bag MapPin Clipboard Check")
+        ok("the first icons", icons(), "Bag MapPin Clipboard Check NewChat")
         rows[1].icon.scripts.OnClick(rows[1].icon, "LeftButton")
         local box
         for _, f in ipairs(frames) do if f.buttons and f.buttons.none then box = f end end
         ok("a click: those to choose from, none too", tostring(box.shown) .. " " .. tostring(box.buttons.Gear ~= nil), "true true")
         box.buttons.Gear.scripts.OnClick(box.buttons.Gear)
-        ok("one chosen", icons() .. " " .. tostring(box.shown), "Gear MapPin Clipboard Check false")
+        ok("one chosen", icons() .. " " .. tostring(box.shown), "Gear MapPin Clipboard Check NewChat false")
         held = { "item", 4306 }
         rows[2].icon.scripts.OnReceiveDrag(rows[2].icon)
-        ok("an item dropped on it: its icon", icons() .. " " .. tostring(held), "Gear 104306 Clipboard Check nil")
+        ok("an item dropped on it: its icon", icons() .. " " .. tostring(held), "Gear 104306 Clipboard Check NewChat nil")
         ok("the game's icons are numbers, kept", db.shortcuts[2].icon, 104306)
         rows[3].icon.scripts.OnClick(rows[3].icon, "RightButton")
-        ok("a right-click: none", icons() .. " " .. tostring(rows[3].icon.icon.shown), "Gear 104306 nil Check false")
+        ok("a right-click: none", icons() .. " " .. tostring(rows[3].icon.icon.shown), "Gear 104306 nil Check NewChat false")
         ns.OpenClaude()
         local chips = {}
         for _, f in ipairs(frames) do if f.shortcut then chips[#chips + 1] = f end end
@@ -795,7 +796,7 @@ do -- the buttons of an empty conversation
     rows[1].label.edit.text = ""
     rows[1].label.edit.scripts.OnTextChanged(rows[1].label.edit, true)
     ok("emptied: the first name", (labels():match("^[^|]*")), "Trier mes sacs ")
-    db.shortcuts[3], db.shortcuts[4] = nil, nil
+    db.shortcuts[3], db.shortcuts[4], db.shortcuts[5] = nil, nil, nil
     rows[1].down.scripts.OnClick(rows[1].down)
     ok("one moved", labels() .. " " .. #db.shortcuts, "Mes quêtes | Trier mes sacs 2")
     rows[1].away.scripts.OnClick(rows[1].away)
@@ -840,7 +841,7 @@ do -- the buttons of an empty conversation
     reset.scripts.OnClick(reset)
     ok("the first ones back: at the second click", reset.label.text .. " " .. #db.shortcuts, "Cliquez encore : les vôtres sont perdus 12")
     reset.scripts.OnClick(reset)
-    ok("they are back", labels() .. " " .. tostring(db.shortcuts), "Trier mes sacs | Mes quêtes | Que faire à mon niveau | Améliorer mon équipement nil")
+    ok("they are back", labels() .. " " .. tostring(db.shortcuts), "Trier mes sacs | Mes quêtes | Que faire à mon niveau | Améliorer mon équipement | Mon bilan de ce soir nil")
     ns.Ask = keptAsk
     db.settingsTab = nil
     ns.OpenClaude()
@@ -1258,7 +1259,7 @@ C_AddOns.LoadAddOn = function(name)
     ClaudeInWoWInbox = slots[name]
     return true
 end
-ns.TakePhoto = function(question, done) photoQuestion, photoDone = question, done return true end
+ns.TakePhoto = function(question, done, _, safe) photoQuestion, photoDone, PhotoSafe = question, done, safe return true end
 local function ask(text)
     plusTab.scripts.OnClick(plusTab)
     input:SetText(text)
@@ -1306,8 +1307,16 @@ do -- whether somebody received them
     timers[#timers]() -- a moment later: the sound that says "received" is over
     ok("received and read: nothing said", tostring(first.unreadable), "nil")
     second.received = nil
+    TestResend = { signal = second.signal, slot = second.slot, nextSignal = db.nextSignal, sentAt = second.sentAt }
     look()
-    timers[#timers]() -- still playing: the longer sound, its photo came unread
+    timers[#timers]() -- still playing: the longer sound, its photo came unread: sent again once, with more room
+    ok("came but not read: sent again at once, with more room, its signal new", tostring(second.unreadable) .. " " .. tostring(PhotoSafe) .. " "
+        .. tostring(second.signal ~= TestResend.signal and photoQuestion.signal == second.signal and photoQuestion.at == second.at) .. " " .. second.state, "nil true true sending")
+    photoDone(true)
+    second.sentAt = second.sentAt - 5
+    playing[string.format("a%03d", second.signal)] = true
+    look()
+    timers[#timers]() -- unread again: said, not sent a third time
     ns.RenderClaude()
     ok("came but not read: said, and in the help", tostring(second.unreadable) .. " " .. tostring(ns.Unheard(second)) .. " " .. tostring(findText("Claude a reçu cette question mais n'a pas pu lire sa photo") ~= nil),
         "true true true")
@@ -1317,6 +1326,7 @@ do -- whether somebody received them
     db.settingsTab = keptTab
     ns.OpenClaude()
     second.unreadable, second.received = nil, true
+    second.signal, second.slot, db.nextSignal, second.sentAt = TestResend.signal, TestResend.slot, TestResend.nextSignal, TestResend.sentAt
     first.sentAt, second.sentAt = first.sentAt + 20, second.sentAt + 20
 end
 slots[slotName(1)] = "[claude-in-wow réponse " .. first.at .. " session=abcd1234 n=7 s=5 m=haiku-5.5 c=30 t=1500 r=900]\n\nUne réponse venue seule"
@@ -2095,7 +2105,7 @@ ok("a switch shows the setting", minimapSwitch.checked, true)
 local settingsOn = {}
 for key, row in pairs(settingRows) do if row.switch and row.switch.checked then settingsOn[#settingsOn + 1] = key end end
 table.sort(settingsOn)
-ok("every module and setting on by default, but the sound at the start", table.concat(settingsOn, " "), "answerNote arrive barCharacter barSession chips compactPhoto deleteButtons gameLinks linkClick minimapButton parallel photoButton places placesIcon placesPin players playersClass playersLevel renew saidInGame select sendByPhoto shortcutsEdit soundReady sources why")
+ok("every module and setting on by default, but the sound at the start", table.concat(settingsOn, " "), "answerNote arrive barCharacter barSession chips compactPhoto deleteButtons gameLinks linkClick minimapButton parallel photoButton places placesIcon placesPin players playersClass playersLevel renew saidInGame select sendByPhoto shareButton shortcutsEdit soundReady sources why")
 -- the usage
 ok("short figures", table.concat({ ns.ShortNumber(950), ns.ShortNumber(1000), ns.ShortNumber(52499), ns.ShortNumber(999400), ns.ShortNumber(999600), ns.ShortNumber(1240000) }, " | "), "950 | 1 k | 52 k | 999 k | 1 M | 1,2 M")
 do
@@ -2690,17 +2700,19 @@ end
 do -- the language
     local list = {}
     for index, entry in ipairs(ns.ChoiceEntries("language")) do list[index] = entry.label end
-    ok("the languages to choose from", table.concat(list, " | "), "La même que Claude | La même que le jeu | Deutsch | English | Español | Français | Italiano")
+    ok("the languages to choose from", table.concat(list, " | "), "La même que Claude | La même que le jeu | Deutsch | English | Español | Français | Italiano | Português (Brasil) | Русский | 简体中文 | 한국어")
     ok("Claude's at first, with nothing under the choices", db.options.language .. " " .. ns.Language() .. " " .. select(3, ns.QuestionChoices()).language .. " " .. tostring(ns.ChoiceEntries("language")[1].detail), "claude frFR frFR nil")
     tabsByKey.window.scripts.OnClick(tabsByKey.window)
+    local queued = #timers
     ns.SetOption("language", "deDE")
-    ok("another one: waits for the next loading", settingRows.language.tip.text .. " " .. ns.Language(), "Appliqué au prochain chargement de l'interface. frFR")
+    ok("another one: taken out of the click, no reload asked", tostring(#timers > queued) .. " " .. ns.Language() .. " " .. settingRows.language.tip.text:sub(1, 9), "true frFR Celle de ")
+    table.remove(timers, queued + 1) -- built again at the end of these tests
     ns.UseLanguage("deDE")
     ok("then shown, English where it has none", ns.L.LANGUAGE .. " " .. ns.L.TAB_CLAUDE .. " " .. ns.Language() .. " " .. tostring(ns.L.ABOUT:find("1.0.0") ~= nil or ns.L.ABOUT:find("%%s") == nil), "Sprache Claude deDE true")
     db.claudeLanguage = "es"
     ok("the same as Claude, as the game", ns.LanguageOf("claude") .. " " .. ns.LanguageOf("game"), "esES frFR")
     local keptLocale = GetLocale
-    GetLocale = function() return "koKR" end
+    GetLocale = function() return "zhTW" end
     ok("a game that is not translated: English", ns.LanguageOf("claude") .. " " .. ns.LanguageOf("game") .. " " .. ns.LanguageOf("gone"), "esES enUS esES")
     db.claudeLanguage = nil
     ok("nothing known: English", ns.LanguageOf("claude"), "enUS")
@@ -2709,6 +2721,13 @@ do -- the language
     GetLocale = function() return "esMX" end
     ok("a language shared", ns.LanguageOf("game"), "esES")
     GetLocale = keptLocale
+    local probe = { SetFont = function(self, file) self.file = file return true end }
+    ns.UseLanguage("koKR")
+    ns.Theme.SetFont(probe, "sans", 12)
+    local korean = probe.file
+    ns.UseLanguage("ruRU")
+    ns.Theme.SetFont(probe, "sans", 12)
+    ok("Korean in the game's font for it, Russian in ours", korean .. " " .. tostring(probe.file:find("Inter", 1, true) ~= nil), "Fonts\\2002.TTF true")
     ns.UseLanguage("claude")
     ok("back, with nothing of the other left", ns.L.LANGUAGE .. " " .. ns.L.TOPICS.guild .. " " .. ns.ChoiceLabel("answerFont"), "Langue guilde Celle du skin")
     ns.SetOption("language", "claude")
@@ -2719,7 +2738,7 @@ do -- the skins
     ok("Claude's skin at first", Theme.Skin().key .. " " .. ns.ChoiceLabel("skin"), "claude Claude")
     local names = {}
     for index, skin in ipairs(Theme.Skins()) do names[index] = ns.L[skin.label] or skin.label end
-    ok("the skins to pick from, each named in the language shown", table.concat(names, " "), "Claude Classique Moderne")
+    ok("the skins to pick from, each named in the language shown", table.concat(names, " "), "Claude Forever EllesmereUI ElvUI")
     local keptTemplate = CreateFrame
     for _, skin in ipairs(Theme.Skins()) do
         for _, templates in ipairs({ true, false }) do -- with the game's templates, and where they are missing
@@ -2773,10 +2792,16 @@ do -- the skins
     debug.setupvalue(Theme.Skin, at, Theme.Skins()[1])
     db.options.skin = "claude"
     tabsByKey.window.scripts.OnClick(tabsByKey.window)
-    ns.SetOption("skin", "legacy")
-    ok("another one picked waits for the next loading", settingRows.skin.tip.text .. " " .. Theme.Skin().key .. " " .. tostring(findText("Recharger l'interface") ~= nil), "Appliqué au prochain chargement de l'interface. claude true")
-    ns.SetOption("skin", "claude")
-    ok("back to it: nothing to wait for", settingRows.skin.tip.text:sub(1, 6), "Claude")
+    db.options.skin = "modern"
+    debug.setupvalue(Theme.Skin, at, nil)
+    ok("a skin picked under its old name: the same one, its new name kept", Theme.Skin().key .. " " .. db.options.skin, "elvui elvui")
+    debug.setupvalue(Theme.Skin, at, Theme.Skins()[1])
+    db.options.skin = "claude"
+    local queued = #timers
+    ns.SetOption("skin", "forever")
+    ok("another one picked: taken out of the click, no reload asked", tostring(#timers > queued) .. " " .. Theme.Skin().key .. " " .. settingRows.skin.tip.text:sub(1, 15), "true claude Claude, Forever")
+    table.remove(timers, queued + 1) -- built again at the end of these tests
+    db.options.skin = "claude"
 end
 do -- how the conversation reads
     local sizes = {}
@@ -3037,6 +3062,23 @@ time = realTime
     end
     ok("every screen: a row's last glyph on it; at 4K, 380 a row", table.concat(outside, " ") .. " | " .. tostring(at4K), " | 380")
     ok("every screen: a photo each", #shots, #screens * 3)
+    -- a photo sent again with more room, the plugin having not read it: wider margins, shorter
+    -- rows further apart (read back by the plugin's test too)
+    for _, fs in ipairs(photoFrame.strings) do fs.GetStringWidth = function(self) return #(self.text or "") * 9.95 end end
+    screenWidth, screenHeight = 3840, 2160
+    time = function() return realTime() + 242 + 121 * #shots end
+    pages = {}
+    ns.TakePhoto(nil, nil, nil, true)
+    shoot()
+    fire("SCREENSHOT_STARTED")
+    photoFrame.scripts.OnUpdate(photoFrame)
+    photoFrame.scripts.OnUpdate(photoFrame)
+    fire("SCREENSHOT_SUCCEEDED")
+    local safeRow = tonumber(header(pages[1]):match("^CIW1 %d+ %d+ %d+ (%d+) ")) or 0
+    ok("with more room: a margin of 24, rows 10 apart and shorter", pages[1][1].x .. " " .. pages[1][1].y .. " " .. (pages[1][2].y - pages[1][1].y) .. " " .. tostring(safeRow < at4K and safeRow >= 96), "24 24 10 true")
+    local safeRows = {}
+    for _, l in ipairs(pages[1]) do safeRows[#safeRows + 1] = string.format('{"x":%d,"y":%d,"text":"%s"}', l.x, l.y, l.text) end
+    shots[#shots + 1] = string.format('{"width":3840,"height":2160,"measured":"safe","page":[%s]}', table.concat(safeRows, ","))
     if output then
         local handle = io.open(output .. ".screens.json", "w")
         handle:write("[" .. table.concat(shots, ",") .. "]")
@@ -3088,6 +3130,146 @@ do -- a dot on the button that opens the window, as on the conversations
     ok("answered: the dot goes, or says an answer is not seen", tostring(any == nil or any == "accent") .. " " .. tostring(minimapButton.dot.shown == (any ~= nil)), "true true")
     table.remove(messages())
 end
+
+;(function() -- the evening so far (Session.lua): from the login, in every photo
+    local keptXP, keptLevel, keptTitle = UnitXP, UnitLevel, C_QuestLog.GetTitleForQuestID
+    fire("PLAYER_ENTERING_WORLD", true, false)
+    local session = char.session
+    ok("at the login: the start noted", tostring(session.start ~= nil) .. " " .. session.money .. " " .. session.level .. " " .. session.xp .. " " .. session.turnedIn, "true " .. GetMoney() .. " 44 0 0")
+    UnitXP = function() return 42000 end
+    fire("PLAYER_XP_UPDATE", "player")
+    UnitXP, UnitLevel = function() return 500 end, function() return 45 end
+    fire("PLAYER_XP_UPDATE", "player")
+    ok("the XP gained, over a level", session.xp, 1000 + (88400 - 42000) + 500)
+    C_QuestLog.GetTitleForQuestID = function(id) return id == 77 and "La tour de Karazhan" or nil end
+    fire("QUEST_TURNED_IN", 77, 100, 50)
+    fire("PLAYER_DEAD")
+    fire("ZONE_CHANGED_NEW_AREA")
+    fire("ZONE_CHANGED_NEW_AREA")
+    ok("a quest turned in, a death, each zone once", session.turnedIn .. " " .. tostring(session.quests[1].title) .. " " .. session.deaths .. " " .. table.concat(session.zones, ","), "1 La tour de Karazhan 1 Maraudon")
+    fire("PLAYER_ENTERING_WORLD", false, true)
+    ok("a /reload goes on with it", char.session == session, true)
+    ok("in a photo", ns.Collect({}, { session = true }).session.turnedIn, 1)
+    UnitXP, UnitLevel, C_QuestLog.GetTitleForQuestID = keptXP, keptLevel, keptTitle
+end)()
+
+;(function() -- the test of the Help tab: the whole way, answered by the plugin without Claude
+    local kept = ns.TakePhoto
+    ns.TakePhoto = function(question, done) photoQuestion, photoDone = question, done return true end
+    ns.OpenClaude()
+    plusTab.scripts.OnClick(plusTab)
+    ns.TestLink()
+    local test = messages()[1]
+    ok("a test: its question in the conversation, nothing read for it", test.text .. " | " .. photoQuestion.kind .. " | " .. tostring(photoQuestion.read), "Test : la liaison avec Claude marche-t-elle ? | test | nil")
+    photoDone(true)
+    test.sentAt = test.sentAt - 4
+    local used = 0
+    for _ in pairs(db.usage and db.usage.list or {}) do used = used + 1 end
+    ns.TakeInbox("[claude-in-wow réponse " .. test.at .. " v=1.0.4]\n\ntest")
+    local now = 0
+    for _ in pairs(db.usage and db.usage.list or {}) do now = now + 1 end
+    ok("its answer: the window says it works and in how long, no use noted", tostring(messages()[2].text:match("^Ça marche") ~= nil) .. " " .. tostring(messages()[2].text:find("en 4 s", 1, true) ~= nil) .. " " .. (now - used), "true true 0")
+    db.options.sendByPhoto = false
+    local count = #messages()
+    ns.TestLink()
+    ok("without photos, no test: said", tostring(#messages() == count) .. " " .. tostring(printed[#printed]:find("Envoyer par photo", 1, true) ~= nil), "true true")
+    db.options.sendByPhoto = true
+    ns.TakePhoto = kept
+end)()
+
+;(function() -- an answer shared with the group, at the player's click
+    local sent, keptSend, keptGroup, keptIn = {}, SendChatMessage, GetNumGroupMembers, IsInGroup
+    SendChatMessage = function(text, chat) sent[#sent + 1] = chat .. " " .. text end
+    IsInGroup = function(category) return not category and GetNumGroupMembers() > 0 end -- a party, not an instance's group
+    ok("in a group: shared to its chat, in one line, the lists' marks out", tostring(ns.CanShare()) .. " | " .. tostring((ns.ShareAnswer("Va à Maraudon.\n- Tue Noxxion\n- Rends la quête"))) .. " | " .. tostring(sent[1]),
+        "true | nil | PARTY Claude: Va à Maraudon. Tue Noxxion; Rends la quête")
+    local long = ns.ShareText(string.rep("Une phrase assez longue pour le chat. ", 20))
+    ok("too long for the chat: cut on a word, under 255 bytes", tostring(#long <= 255) .. " " .. tostring(long:sub(-3) == "\226\128\166") .. " " .. tostring(long:sub(-4, -4) ~= " "), "true true true")
+    GetNumGroupMembers = function() return 0 end
+    ok("in no group: no button", ns.CanShare(), false)
+    SendChatMessage, GetNumGroupMembers, IsInGroup = keptSend, keptGroup, keptIn
+end)()
+
+;(function() -- another skin: the window built again at once, as it was
+    local old = window
+    do -- on the conversation, its bars under the box: the new box placed over them too
+        ns.OpenClaude()
+        local keptCreate, placedAt = CreateFrame, {}
+        CreateFrame = function(...)
+            local f, own = keptCreate(...), {}
+            placedAt[f] = own
+            f.SetPoint = function(_, point, ...)
+                local numbers = {}
+                for _, value in ipairs({ ... }) do if type(value) == "number" then numbers[#numbers + 1] = value end end
+                own[#own + 1] = point .. " " .. table.concat(numbers, " ")
+            end
+            return f
+        end
+        local queued = #timers + 1
+        ns.SetOption("skin", "elvui")
+        timers[queued]()
+        CreateFrame = keptCreate
+        local box
+        for _, own in pairs(placedAt) do if own[1] == "BOTTOMLEFT 18 18" then box = own[#own - 1] end end
+        ok("another skin: the new box over the bars, as the old one was", tostring(box ~= nil and box ~= "BOTTOMLEFT 18 18"), "true")
+    end
+    ns.OpenClaude("settings")
+    local typing = ns.ConversationInput()
+    typing:SetText("Un brouillon")
+    local at = #timers + 1
+    ns.SetOption("skin", "ellesmere")
+    timers[at]()
+    local new, typed
+    for index = #frames, 1, -1 do
+        local f = frames[index]
+        if not new and f.events.ZONE_CHANGED_NEW_AREA then new = f end
+        if not typed and f.kind == "EditBox" and f:GetText() == "Un brouillon" and f ~= typing then typed = f end
+    end
+    ok("another skin: the window built again in it at once, shown, what was typed kept; the old one hidden and deaf",
+        table.concat({ ns.Theme.Skin().key, tostring(new ~= old), tostring(new and new.shown), tostring(old.shown), tostring(next(old.events) == nil), tostring(typed ~= nil) }, " "),
+        "ellesmere true true false true true")
+    at = #timers + 1
+    ns.SetOption("skin", "claude")
+    timers[at]()
+    ok("and back to Claude's", ns.Theme.Skin().key, "claude")
+    -- the skins as cards in the settings: a click on one, the window in it at once
+    local keptTab = ns.db.settingsTab
+    ns.OpenOptions("window")
+    local cards = {}
+    for index = #frames, 1, -1 do
+        local f = frames[index]
+        if f.picture and f.value and f.scripts.OnClick and not cards[f.value] then cards[f.value] = f end
+    end
+    local names = {}
+    for _, skin in ipairs(ns.Theme.Skins()) do names[#names + 1] = cards[skin.key] and cards[skin.key].name.text or "-" end
+    ok("the skins as cards, a picture and its name each", table.concat(names, " "), "Claude Forever EllesmereUI ElvUI")
+    at = #timers + 1
+    cards.forever.scripts.OnClick(cards.forever)
+    timers[at]()
+    ok("a card clicked: the window in its skin at once", ns.Theme.Skin().key .. " " .. ns.db.options.skin, "forever forever")
+    at = #timers + 1
+    ns.SetOption("skin", "claude")
+    timers[at]()
+    ns.db.settingsTab = keptTab
+    -- another language: every text of the window built again in it, none left in the old one
+    ns.SetOption("language", "frFR")
+    for _, run in ipairs({ timers[#timers] }) do run() end
+    local french = {}
+    for name, text in pairs(ns.L) do if type(text) == "string" and #text > 3 then french[name] = text end end
+    local first = #frames + 1
+    at = #timers + 1
+    ns.SetOption("language", "deDE")
+    timers[at]()
+    local stale = {}
+    for index = first, #frames do
+        for _, string in ipairs(frames[index].strings) do
+            for name, text in pairs(french) do
+                if string.text == text and ns.L[name] ~= text then stale[#stale + 1] = name end
+            end
+        end
+    end
+    ok("another language: the window built again in it at once, no text left in the old one", ns.Language() .. " " .. tostring(#frames >= first) .. " " .. table.concat(stale, ","), "deDE true ")
+end)()
 
 -- Next session: the same saved data, the addon loaded anew
 frames = {}

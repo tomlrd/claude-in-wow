@@ -12,6 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { answerMark } from './clipboard.mjs';
 import { EMPTY_SLOT, MAX_SLOTS, slotFile } from './slots.mjs';
 
 export const SIGNALS = 250; // as tools/inbox.mjs makes them
@@ -86,6 +87,19 @@ export function tellUnread(wowDir, signal) {
   const number = channelOf({ signal }).signal;
   if (!wowDir || !number) return;
   try { if (isOurs(ackFile(wowDir, number))) write(ackFile(wowDir, number), silence(3)); } catch { /* not told */ }
+}
+
+// The test of the Help tab (kind "test"): received and answered at once, without Claude,
+// for the player to see that the whole way works. The window writes the answer itself.
+export function isTest(question) {
+  return question?.kind === 'test';
+}
+
+export function answerTest(wowDir, question, at) {
+  acknowledge(wowDir, question);
+  return deliver(wowDir, question, `${answerMark(at)}
+
+test`);
 }
 
 // Empties a question's files again.

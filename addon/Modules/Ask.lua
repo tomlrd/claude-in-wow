@@ -150,6 +150,12 @@ local KINDS = {
         collect = { character = true, location = true, professions = true, quests = true, equipment = true, bags = true },
         parts = { CharacterPart, QuestsPart, EquipmentPart, BagsPart },
     },
+    -- the test of the Help tab: answered at once by the plugin, without Claude
+    test = {
+        question = function() return L.TEST_QUESTION end,
+        collect = {},
+        parts = {},
+    },
 }
 
 -- The text of a question of this kind ("free", "bags"), the game read now.

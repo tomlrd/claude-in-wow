@@ -12,6 +12,7 @@ import { sessionModel } from './session.mjs';
 import { freshen } from './fresh.mjs';
 import { deliver } from './deliver.mjs';
 import { check, setAutostart } from './autostart.mjs';
+import { doctor } from './doctor.mjs';
 import { running as silentRunning, start as silentStart, status as silentStatus, stop as silentStop } from './silent-mode.mjs';
 import { characters, chooseGame, findGames, fold, listScreenshots, loadData, NO_ADDON_DATA, pickCharacter, screenshotsDir, questsDone } from './game.mjs';
 import { LOOKUP_TOOLS } from './lookup-tools.mjs';
@@ -44,10 +45,13 @@ const characterArg = {
   description: 'Part of a character\'s name. Leave it out for the character of the newest snapshot.',
 };
 
+// When the waiting ends without a question: the computer slept or shut down, which kills it.
+const AGAIN = 'If it ends without printing a question (an exit code other than 0, or nothing printed: the computer slept or was shut down), run the same command again in the background at once: a question sent meanwhile is not lost.';
+
 // What to run in the background to wait for the game's next question.
-function listenCommand(after, hours = 4) {
+function listenCommand(after, hours = 0) {
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'listen.mjs').replace(/\\/g, '/');
-  return `node "${script}" --after ${after} --hours ${hours}`;
+  return `node "${script}" --after ${after}${hours > 0 ? ` --hours ${hours}` : ''}`;
 }
 
 // Data, the character asked for, or a reason to stop.
@@ -92,10 +96,30 @@ function markCounts(marks) {
   return Object.keys(counts).length ? counts : undefined;
 }
 
+// The evening so far (the addon's Session.lua): since the login, until the snapshot.
+const list = (value) => (Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []);
+function sessionOf(char) {
+  const s = char.session, c = char.character || {};
+  if (!s || typeof s.start !== 'number') return undefined;
+  const minutes = Math.max(0, Math.round(((char.savedAt || s.start) - s.start) / 60));
+  const gained = typeof c.money === 'number' && typeof s.money === 'number' ? c.money - s.money : undefined;
+  return {
+    since: when(s.start),
+    lasted: `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`,
+    money: gained === undefined ? undefined : `${gained < 0 ? '-' : '+'}${money(Math.abs(gained))}`,
+    levels: s.level && c.level && s.level !== c.level ? `${s.level} -> ${c.level}` : undefined,
+    xpGained: s.xp || 0,
+    questsTurnedIn: s.turnedIn || 0,
+    quests: list(s.quests).map((q) => (q.title ? `${q.title} (${q.id})` : String(q.id))),
+    deaths: s.deaths || 0,
+    zones: list(s.zones),
+  };
+}
+
 const TOOLS = [
   {
     name: 'game_state',
-    description: 'Snapshot of the player\'s World of Warcraft character, noted by the claude-in-wow addon at the last reload or logout, or by a photo the player took in game (/claude photo in the chat), whichever is newer: who, where (zone, subzone, map and coordinates in %, instance), group, professions, money, XP, equipped items, bag space, counts of quests (and of quests left out under folded headers) and Lua errors. Says how old the snapshot is. Call it first for any question about the player\'s game.',
+    description: 'Snapshot of the player\'s World of Warcraft character, noted by the claude-in-wow addon at the last reload or logout, or by a photo the player took in game (/claude photo in the chat), whichever is newer: who, where (zone, subzone, map and coordinates in %, instance), group, professions, money, XP, equipped items, bag space, counts of quests (and of quests left out under folded headers) and Lua errors, and the evening so far (since the login: time played, money and XP gained, levels, quests turned in, deaths, zones). Says how old the snapshot is. Call it first for any question about the player\'s game.',
     readOnly: false, // as the other tools reading the character: may ask the game for a photo (fresh.mjs)
     inputSchema: { type: 'object', properties: { character: characterArg }, additionalProperties: false },
     run(args) {
@@ -123,6 +147,7 @@ const TOOLS = [
         bankNoted: char.bank ? when(char.bank.savedAt) : null,
         quests: (char.quests || []).length,
         questsNotListed: char.questsNotListed,
+        session: sessionOf(char),
         luaErrors: (data.db.errors || []).length,
         otherCharacters: characters(data.db).map((x) => x.key).filter((k) => k !== key),
         question: char.question
@@ -133,22 +158,22 @@ const TOOLS = [
   },
   {
     name: 'listen',
-    description: 'Listening to the game: the player sends questions from the game\'s Claude window, each in a photo with the game state. Gives the shell command that waits for the next one: run it in the background (Bash, run_in_background). It prints the question and exits when one arrives, which wakes you; answer it, then call listen again with the after it printed. Use when the player asks you to listen to the game.',
+    description: 'Listening to the game: the player sends questions from the game\'s Claude window, each in a photo with the game state. Gives the shell command that waits for the next one: run it in the background (Bash, run_in_background). It waits as long as it takes, prints the question and exits when one arrives, which wakes you; answer it, then call listen again with the after it printed. Use when the player asks you to listen to the game.',
     inputSchema: {
       type: 'object',
       properties: {
         after: { type: 'number', description: 'Only questions sent after this time (unix seconds), e.g. the last one answered. Default: now.' },
-        hours: { type: 'number', description: 'How long to wait before giving up (default 4).' },
+        hours: { type: 'number', description: 'How long to wait before giving up. Default: no limit, it waits until a question comes.' },
       },
       additionalProperties: false,
     },
     run(args) {
       const after = Number.isFinite(args.after) ? Math.floor(args.after) : Math.floor(Date.now() / 1000);
-      const hours = Number.isFinite(args.hours) && args.hours > 0 ? args.hours : 4;
+      const hours = Number.isFinite(args.hours) && args.hours > 0 ? args.hours : 0;
       return {
         command: listenCommand(after, hours),
         after,
-        howTo: 'Run the command in the background (run_in_background) and end your turn: you are woken when it exits. It prints the question, or that it stopped listening after the hours given.',
+        howTo: `Run the command in the background (run_in_background) and end your turn: you are woken when it exits. It prints the question${hours > 0 ? ', or that it stopped listening after the hours given' : ''}. ${AGAIN}`,
         silentMode: silentRunning()
           ? 'The silent mode is running: it answers the questions, but those sent while the player\'s setting "Who answers" (the addon\'s settings, tab Claude) says a session they see, which come here. To get all of them, tell the player to choose that, or stop the silent mode (silent_mode) if they prefer.'
           : undefined,
@@ -177,6 +202,14 @@ const TOOLS = [
       if (args.action === 'autostart') return setAutostart(true, args.folder || process.cwd());
       if (args.action === 'no_autostart') return setAutostart(false);
       return silentStatus();
+    },
+  },
+  {
+    name: 'doctor',
+    description: 'Checks at once everything the answers in the game need, when the player asks what is wrong or why Claude does not answer in the game (/wow-mcp:doctor): Node.js, the game\'s folder, the addon installed and its version with the plugin\'s, its files the answers come back with, the answer addons, whether the silent mode runs or a session the player sees listens, as their setting "Who answers" wants, Claude Code signed in, and the addon\'s Lua errors. Gives each problem with what fixes it (blocking: no answer comes; warning: some may not), and what was found.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run() {
+      return doctor();
     },
   },
   {
@@ -214,7 +247,7 @@ const TOOLS = [
       if (result.error) return result;
       return {
         delivered, copied: !delivered, characters: text.length,
-        next: fromGame ? `To wait for the next question, run in the background: ${listenCommand(Math.floor(args.question))}` : undefined,
+        next: fromGame ? `To wait for the next question, run in the background: ${listenCommand(Math.floor(args.question))}. ${AGAIN}` : undefined,
         places: left === null ? undefined : left > 0 ? `${left} more can show by themselves before the player's next question or photo from the game.` : 'No place is left for more: the player\'s next question or photo from the game (with "Who answers" on a session they see) gives some.',
         tell: delivered ? 'The answer shows in the game\'s Claude window by itself (the clipboard is left as it was).'
           : 'The answer is in the clipboard: the player presses Ctrl+V in the game\'s Claude window.',

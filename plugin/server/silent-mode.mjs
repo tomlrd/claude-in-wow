@@ -24,7 +24,7 @@ export function writeState(state) {
   writeWhole(silentFiles().state, JSON.stringify(state, null, 1));
 }
 
-function alive(pid) {
+export function alive(pid) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 }

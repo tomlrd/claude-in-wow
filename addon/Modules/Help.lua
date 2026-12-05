@@ -21,6 +21,13 @@ function ns.OpenHelp()
     ns.OpenOptions("help")
 end
 
+-- A test question through the whole way: the photo, the plugin, the answer back. The
+-- conversation shows each step, and where it stops.
+function ns.TestLink()
+    if not ns.db.options.sendByPhoto then return ns.Say(L.TEST_NO_PHOTO) end
+    ns.Ask("test")
+end
+
 local function Status()
     local status = ns.db.claudeStatus
     local lost, unread = false, false
@@ -98,6 +105,7 @@ local function Page(parent)
             ns.OpenClaude()
             ns.CopyText(SETUP, L.COPY_TEXT)
         end)
+        Chip("ArrowUp", L.HELP_TEST, ns.TestLink)
         Chip("Check", L.TOUR_AGAIN, function()
             ns.OpenClaude()
             ns.StartTour()

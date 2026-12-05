@@ -25,7 +25,7 @@ local HEADER_BYTES = 72
 local KEEP_FRAMES = 2   -- frames the page stays once the game starts the screenshot
 local MAX_ERRORS = 10
 local MAX_STACK = 600
-local PARTS = { character = true, location = true, group = true, professions = true, quests = true, bags = true, equipment = true, marks = true }
+local PARTS = { character = true, location = true, group = true, professions = true, quests = true, bags = true, equipment = true, marks = true, session = true }
 
 ----------------------------------------------------------------------
 -- Encoding
@@ -195,8 +195,9 @@ local function Build()
 end
 
 -- Sizes in pixels, the font measured: nil, "font" when it is not there; nil, "small", the
--- width it takes, when the screen is too small for the header.
-local function Measure()
+-- width it takes, when the screen is too small for the header. safe: a photo the plugin
+-- could not read, sent again with more room (wider margins, shorter rows further apart).
+local function Measure(safe)
     local width, height = GetPhysicalScreenSize()
     frame:SetScale(768 / height)
     local probe = Line(1)
@@ -204,16 +205,18 @@ local function Measure()
     local ok = pcall(probe.SetText, probe, rep("/A", 20)) -- fails without the font
     local advance = ok and (probe:GetStringWidth() or 0) / 40 or 0
     if advance < 2 then return nil, "font" end
-    local pitch = max(SIZE, math.ceil((probe:GetStringHeight() or 0) - 0.01))
+    local margin = safe and 6 * MARGIN or MARGIN
+    local pitch = max(SIZE, math.ceil((probe:GetStringHeight() or 0) - 0.01)) + (safe and 2 or 0)
     -- the game draws glyphs on whole pixels, where it may measure a hair less (at 4K): the
     -- rows laid out on whole pixels, or their last glyph would run past the edge
     local glyph = math.ceil(advance - 0.01)
-    local perRow = floor((width - 2 * MARGIN) / glyph / 4) * 4
-    local rows = floor((height - 2 * MARGIN) / pitch) - 1 -- under the header
-    if perRow < HEADER_BYTES / 3 * 4 or rows < 1 then -- a screen too small for the header
-        return nil, "small", HEADER_BYTES / 3 * 4 * glyph + 2 * MARGIN
+    local perRow = floor((width - 2 * margin) / glyph / 4) * 4
+    if safe then perRow = max(HEADER_BYTES / 3 * 4, floor(perRow * 3 / 16) * 4) end
+    local rows = floor((height - 2 * margin) / pitch) - 1 -- under the header
+    if perRow < HEADER_BYTES / 3 * 4 or perRow * glyph > width - 2 * margin or rows < 1 then -- a screen too small for the header
+        return nil, "small", HEADER_BYTES / 3 * 4 * glyph + 2 * margin
     end
-    return { width = width, height = height, pitch = pitch, perRow = perRow, rows = rows }
+    return { width = width, height = height, pitch = pitch, perRow = perRow, rows = rows, margin = margin }
 end
 
 -- The data cut into pages, each a screen.
@@ -240,7 +243,7 @@ local function Draw(size, id, page, pages, chunk, encoding, compact, signal)
     frame.black:SetPoint("TOPLEFT")
     frame.black:SetPoint("TOPRIGHT")
     if compact then
-        frame.black:SetHeight(2 * MARGIN + (rows + 1) * size.pitch)
+        frame.black:SetHeight(2 * size.margin + (rows + 1) * size.pitch)
     else
         frame.black:SetPoint("BOTTOM")
     end
@@ -251,7 +254,7 @@ local function Draw(size, id, page, pages, chunk, encoding, compact, signal)
     for index, text in ipairs(texts) do
         local line = Line(index)
         line:ClearAllPoints()
-        line:SetPoint("TOPLEFT", frame, "TOPLEFT", MARGIN, -(MARGIN + (index - 1) * size.pitch))
+        line:SetPoint("TOPLEFT", frame, "TOPLEFT", size.margin, -(size.margin + (index - 1) * size.pitch))
         line:SetText(text)
         line:Show()
     end
@@ -334,9 +337,9 @@ end)
 
 -- Takes a photo, with a question from the Claude window in it when given;
 -- done(ok) is called once it is taken or has failed; note: what the chat says
--- once taken. False when it cannot be taken now (in combat, another one under
--- way, the font missing).
-function ns.TakePhoto(question, done, note)
+-- once taken; safe: with more room (Measure). False when it cannot be taken now (in combat,
+-- another one under way, the font missing).
+function ns.TakePhoto(question, done, note, safe)
     if state then return false end
     if InCombatLockdown() then
         Say(L.PHOTO_COMBAT)
@@ -344,7 +347,7 @@ function ns.TakePhoto(question, done, note)
     end
     if not frame then Build() end
 
-    local size, why, needed = Measure()
+    local size, why, needed = Measure(safe)
     if not size then
         Say(why == "small" and format(L.PHOTO_SMALL, needed) or L.PHOTO_NO_FONT)
         return false
