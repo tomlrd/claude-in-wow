@@ -514,6 +514,7 @@ ns.Locale("ptBR", {
         "Algo não funciona? Digite /wow-mcp:doctor no Claude Code: ele verifica tudo de uma vez e diz o que corrigir.",
         "Os skins: Forever, o visual do jogo mais sóbrio; um novo no estilo do EllesmereUI; Moderno agora se chama ElvUI. Sua escolha fica; outro skin, ou outro idioma para a janela, vale na hora, sem recarregar. Nas configurações, cada skin é uma pequena imagem para clicar.",
         "A janela em português do Brasil, russo, coreano e chinês simplificado: primeiras traduções, suas correções são bem-vindas.",
+        "As novidades mostram só a versão mais recente; as outras ficam num menu.",
         "Uma sessão do Claude que você vê não para mais de ouvir o jogo depois de 4 horas, nem quando o computador entra em suspensão.",
         "= 1.0.3",
         "Quando uma pergunta chega, mas a foto dela não pode ser lida, a janela diz isso e o que fazer, em vez de dizer que o plugin não está rodando.",

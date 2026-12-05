@@ -9,6 +9,7 @@
 - Something not working? Type /wow-mcp:doctor in Claude Code: it checks everything at once and says what to fix.
 - The skins: Forever, the game's look made quieter; a new one in the manner of EllesmereUI; Modern is now ElvUI. Your choice stays; another skin, or another language for the window, is taken at once, with no reload. In the settings, each skin is a small picture to click.
 - The window in Brazilian Portuguese, Russian, Korean and Simplified Chinese: first translations, your corrections are welcome.
+- The news shows only the latest version; the others are in a menu.
 
 Fixed:
 

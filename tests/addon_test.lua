@@ -3250,6 +3250,25 @@ end)()
     at = #timers + 1
     ns.SetOption("skin", "claude")
     timers[at]()
+    -- the news: the newest version's only, the others in a menu
+    ns.OpenOptions("updates")
+    local page
+    for index = #frames, 1, -1 do if frames[index].versions and not page then page = frames[index] end end
+    local newest, older = ns.L.CHANGES[1]:match("^= (.+)$"), nil
+    for _, line in ipairs(ns.L.CHANGES) do
+        local version = line:match("^= (.+)$")
+        if version and version ~= newest and not older then older = version end
+    end
+    local text = page and page.news.text or ""
+    ok("the news: the newest version's only, its number in the menu",
+        table.concat({ page and page.version.label.text or "-", tostring(text:find(ns.PlainText(ns.L.CHANGES[2]), 1, true) ~= nil), tostring(text:find(newest, 1, true) == nil), tostring(#page.versions > 1) }, " "),
+        newest .. " true true true")
+    local keptMenu, entries = ns.ToggleMenu, nil
+    ns.ToggleMenu = function(_, list) entries = list end
+    page.version.scripts.OnClick(page.version)
+    ns.ToggleMenu = keptMenu
+    entries[2].run()
+    ok("another version picked in the menu: its news shown", page.version.label.text .. " " .. tostring(entries[1].icon) .. " " .. tostring(page.news.text ~= text), older .. " Check true")
     ns.db.settingsTab = keptTab
     -- another language: every text of the window built again in it, none left in the old one
     ns.SetOption("language", "frFR")

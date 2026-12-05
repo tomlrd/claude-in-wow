@@ -163,21 +163,40 @@ local function PageOf(link)
     return match(told, link.site) and told or link.page
 end
 
--- A list of lines as a text: "= 1.0.0" is a version, the others what it brought.
-local function Listed(list)
-    local lines = {}
+-- A list of lines by version: "= 1.0.0" starts a version, the lines under it what it
+-- brought. { { version, lines }, ... }, the newest first.
+local function Versions(list)
+    local versions = {}
     for _, line in ipairs(list) do
         local version = match(line, "^= (.+)$")
-        lines[#lines + 1] = version and (#lines > 0 and "\n" or "") .. T.Code("title") .. version .. "|r" or "\226\128\162 " .. ns.PlainText(line)
+        if version then
+            versions[#versions + 1] = { version = version, lines = {} }
+        elseif versions[#versions] then
+            local lines = versions[#versions].lines
+            lines[#lines + 1] = "\226\128\162 " .. ns.PlainText(line)
+        end
     end
-    return concat(lines, "\n")
+    return versions
 end
+
+local picked -- the version whose news is shown; the newest when none
 
 local function Page(parent)
     local frame = CreateFrame("Frame", nil, parent)
     frame.status = T.Text(frame, "sans", 13, "text")
     frame.update = T.Chip(frame, "ArrowUp", L.UPDATE, function() ns.AskUpdate() end, true)
     frame.check = T.Chip(frame, "Check", L.UPDATE_CHECK, function() ns.AskUpdate(true) end)
+    -- one version's news at a time, the others in a menu
+    frame.version = T.Picker(frame, function(self)
+        local entries = {}
+        for index, each in ipairs(frame.versions) do
+            entries[index] = {
+                icon = each == frame.shown and "Check" or nil, label = each.version,
+                run = function() picked = each.version; ns.RenderClaude() end,
+            }
+        end
+        ns.ToggleMenu(self, entries)
+    end, true)
     frame.news = T.Text(frame, "sans", 13, "secondary")
     for _, link in ipairs(BY_HAND) do
         frame[link.part] = { how = T.Text(frame, "sans", 12, "secondary"), pill = T.LinkPill(frame) }
@@ -224,7 +243,20 @@ local function Page(parent)
             for _, line in ipairs(notes[ns.Language()] or notes.enUS or {}) do list[#list + 1] = line end
         end
         for _, line in ipairs(L.CHANGES) do list[#list + 1] = line end
-        self.news:SetText(Listed(list))
+        self.versions = Versions(list)
+        self.shown = self.versions[1]
+        for _, each in ipairs(self.versions) do if each.version == picked then self.shown = each end end
+        self.version:SetShown(self.shown ~= nil)
+        if not self.shown then
+            self:SetSize(width, y - 18)
+            self.news:SetText("")
+            return y - 18
+        end
+        self.version:SetLabel(self.shown.version)
+        self.version:ClearAllPoints()
+        self.version:SetPoint("TOPLEFT", 0, -y)
+        y = y + 28 + 12
+        self.news:SetText(concat(self.shown.lines, "\n"))
         self.news:SetWidth(width)
         self.news:ClearAllPoints()
         self.news:SetPoint("TOPLEFT", 0, -y)
